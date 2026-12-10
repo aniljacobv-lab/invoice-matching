@@ -16,7 +16,8 @@ browser ─ Google ──────┤
 **What has and has not been tried.** The server, the sign-in check, the model ladder, the ledger client
 and the connector are covered by tests that run on every deploy, with stand-ins for Google, the model
 providers and Centauri. The container's build and start steps were run by hand. **Nothing here has been
-run against a real Google Cloud or Firebase project, a real model key or a live Centauri**, and the
+run against a real Google Cloud or Firebase project, a real model key, a live Centauri, or a real Open
+Dental, Dentrix or Dentrix Ascend system**, and the
 workflow in Way A has never been run: its scripts were syntax-checked and its settings files generated
 with stand-in values. Command and flag names were checked against `gcloud` 570's own help text. Treat
 the first run as a first run.
@@ -36,7 +37,8 @@ workflows on the default branch, so **merge the pull request first**.
    of Way B).
 2. **Optional secrets**, any or none: `ANTHROPIC_API_KEY`, `OPENAI_KEY`, `GEMINI_KEY`, `GROK_KEY`,
    `META_KEY`, `KIMI_KEY`, `GLM_KEY` (one per AI model), `CENTAURI_URL` and `CENTAURI_TOKEN` (the agents'
-   ledger), `PROFITDENTAL_MCP_TOKEN` (the connector; left out, the run makes one), `FIREBASE_WEB_API_KEY`
+   ledger), `PROFITDENTAL_MCP_TOKEN` (the connector; left out, the run makes one), `OPENDENTAL_DEVELOPER_KEY` and
+   `OPENDENTAL_CUSTOMER_KEY` (Open Dental), `PROFITDENTAL_BRIDGE_TOKEN` (the office bridge), `FIREBASE_WEB_API_KEY`
    (left out, the run reads it from the project's first Firebase web app), and `META_PAGE_ID`,
    `META_PAGE_TOKEN`, `META_IG_USER_ID` for posting. The run copies keys into Secret Manager; none is
    printed.
@@ -252,8 +254,41 @@ gcloud run services update profitdental --region $REGION --update-secrets=ANTHRO
 | AI writing and research | secret `ANTHROPIC_API_KEY` for Claude, and any of `OPENAI_KEY`, `GEMINI_KEY`, `GROK_KEY`, `META_KEY`, `KIMI_KEY`, `GLM_KEY` | Without any, the app writes from its built-in templates. The first connected model answers and the next takes over if it cannot; `PROFITDENTAL_AI_ORDER=gemini,anthropic` changes the order. Each provider's newest model is found and tested by itself. Patient records are never sent to any of them; only totals are. |
 | The agents' ledger | env `CENTAURI_URL`, secret `CENTAURI_TOKEN` | Each answer you give an agent is also written to your Centauri database. Totals only. The record is kept in Spanner either way. |
 | Connector for Claude | secret `PROFITDENTAL_MCP_TOKEN` | Opens `/mcp` to assistants that send the token: in Claude, add a custom connector with the address `https://your-address/mcp/<token>`. Read-only, totals only. Not reachable while Google guards the service (options A and B). |
+| Open Dental | secrets `OPENDENTAL_DEVELOPER_KEY`, `OPENDENTAL_CUSTOMER_KEY`; env `OPENDENTAL_API_URL` only for an address other than api.opendental.com | Settings → Your practice software → "Read from Open Dental now". The first read can take several minutes; it then repeats every 24 hours (`OPENDENTAL_SYNC_HOURS`). Way A keeps one instance always on, which the repeat needs. |
+| The office bridge | secret `PROFITDENTAL_BRIDGE_TOKEN` (any long random value, 16 characters or more) | Lets one office computer send Dentrix exports, or Open Dental's Local API, to `/api/pms/push`. See "The office bridge" below. |
 | Facebook posting | env `META_PAGE_ID`, secret `META_PAGE_TOKEN` | |
 | Instagram posting | also env `META_IG_USER_ID` and `PUBLIC_BASE_URL` | Instagram fetches the picture from a public web address. An app kept private as above cannot serve it, so direct Instagram posting will fail; use "download and post by hand" until there is a separate public place for pictures. |
+
+## The office bridge (Dentrix, or Open Dental's Local API)
+
+Use it when the practice software only answers inside the office. On one office computer that stays on:
+
+1. Install Node.js 20 or newer, and copy the `profitdental/api` folder onto it.
+2. In that folder:
+
+```bash
+npm ci
+```
+
+3. Set a long random value as `PROFITDENTAL_BRIDGE_TOKEN` on the server (Way A: the repository secret of
+   that name, then run the workflow again), and give the bridge the same value.
+4. For **Dentrix** or **Dentrix Ascend**: save the four exports as `.csv` in one folder, with these words
+   in the file names: "patient", "procedure" (or "production"), "plan" (or "unscheduled"), "appointment"
+   (or "schedule"). Then, on Windows PowerShell:
+
+```powershell
+$env:PROFITDENTAL_URL="https://your-site.web.app"; $env:PROFITDENTAL_BRIDGE_TOKEN="the-same-value"; $env:BRIDGE_SOURCE="folder"; $env:BRIDGE_SYSTEM="dentrix"; $env:BRIDGE_FOLDER="C:\ProfitDental\exports"; $env:BRIDGE_EVERY_MINUTES="720"; npm run bridge
+```
+
+5. For **Open Dental's Local API** (Open Dental's API Service must be running on that computer):
+
+```powershell
+$env:PROFITDENTAL_URL="https://your-site.web.app"; $env:PROFITDENTAL_BRIDGE_TOKEN="the-same-value"; $env:BRIDGE_SOURCE="opendental"; $env:OPENDENTAL_DEVELOPER_KEY="your-developer-key"; $env:OPENDENTAL_CUSTOMER_KEY="your-customer-key"; $env:BRIDGE_EVERY_MINUTES="720"; npm run bridge
+```
+
+It prints one line each time, with counts only. Leave `BRIDGE_EVERY_MINUTES` out to send once and stop.
+What it sends is patient records: it refuses any address that is not https. Through Firebase Hosting a
+request may take at most 60 seconds, which is enough for a few tens of thousands of rows.
 
 ## Updating
 

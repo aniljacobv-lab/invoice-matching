@@ -2,9 +2,9 @@ import { useState } from 'react';
 import type { Ctx } from '../App';
 import { api, type Practice } from '../lib/api';
 import { Card, Pill, ErrorNote, PageHeader } from '../components/ui';
+import SoftwareCard from './SoftwareCard';
 
 const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : 'not yet');
-const FILES = [{ key: 'patients', label: 'Patient list', required: true }, { key: 'visits', label: 'Completed treatment' }, { key: 'plans', label: 'Treatment plans' }, { key: 'appointments', label: 'Future appointments' }] as const;
 
 function Profile({ ctx }: { ctx: Ctx }) {
   const [p, setP] = useState<Practice>(ctx.practice); const [busy, setBusy] = useState(false); const [msg, setMsg] = useState(''); const [err, setErr] = useState('');
@@ -33,26 +33,6 @@ function Profile({ ctx }: { ctx: Ctx }) {
       <div className="flex flex-wrap gap-2">{ctx.catalog.features.map((f) => <button key={f.key} type="button" aria-pressed={p.features.includes(f.key)} title={f.plain} className={`btn btn-sm ${p.features.includes(f.key) ? 'btn-primary' : 'btn-ghost'}`} onClick={() => toggle('features', f.key)}>{f.name}</button>)}</div>
       {err && <ErrorNote error={err} />}
       <div className="mt-5 flex items-center gap-3"><button className="btn btn-primary" disabled={busy} onClick={() => void save()}>{busy ? 'Saving…' : 'Save my practice'}</button>{msg && <span className="text-sm font-semibold text-emerald-700">{msg}</span>}</div>
-    </Card>
-  );
-}
-
-function Import({ ctx }: { ctx: Ctx }) {
-  const [files, setFiles] = useState<Record<string, string>>({}); const [names, setNames] = useState<Record<string, string>>({}); const [busy, setBusy] = useState(false); const [err, setErr] = useState(''); const [done, setDone] = useState<{ counts: Record<string, number>; skipped: Record<string, number> } | null>(null);
-  const pick = async (key: string, f: File | undefined) => { if (!f) return; setFiles({ ...files, [key]: await f.text() }); setNames({ ...names, [key]: f.name }); setDone(null); };
-  const go = async () => { setBusy(true); setErr(''); try { setDone(await api.importPatients(files)); await ctx.refresh(); } catch (e) { setErr((e as Error).message); } finally { setBusy(false); } };
-  return (
-    <Card className="mb-6">
-      <div className="flex flex-wrap items-center gap-2"><h2 className="h-section">Your patients</h2>{ctx.status.sampleBook ? <Pill tone="amber">Using sample patients</Pill> : <Pill tone="green">Using your own list</Pill>}</div>
-      <p className="muted mb-4">Export four reports from your practice software (Dentrix, Eaglesoft, Open Dental and others all export CSV) and choose them here. Only the patient list is required; the others make the recommendations sharper.</p>
-      <div className="grid gap-3 sm:grid-cols-2">{FILES.map((f) => (
-        <label key={f.key} className="block rounded-xl border border-stone-200 p-3"><span className="label">{f.label}{'required' in f ? '' : <span className="ml-2 font-normal text-slate-400">optional</span>}</span>
-          <input type="file" accept=".csv,text/csv" className="block w-full text-sm" onChange={(e) => void pick(f.key, e.target.files?.[0])} />
-          <span className="mt-1 block text-xs text-slate-500">{names[f.key] ? `Chosen: ${names[f.key]}` : `Columns: ${ctx.catalog.importColumns[f.key]}`}</span></label>))}</div>
-      {err && <ErrorNote error={err} />}
-      {done && <p className="mt-3 rounded-xl bg-emerald-50 p-3 text-sm text-emerald-800">Read {Object.entries(done.counts).map(([k, n]) => `${n.toLocaleString('en-US')} ${k}`).join(', ')}.{Object.values(done.skipped).some((n) => n > 0) && ` Skipped rows that could not be read: ${Object.entries(done.skipped).filter(([, n]) => n > 0).map(([k, n]) => `${n} ${k}`).join(', ')}.`} <a className="font-semibold underline" href="#/patients">See who to contact →</a></p>}
-      <div className="mt-4 flex flex-wrap items-center gap-3"><button className="btn btn-primary" disabled={busy || !files.patients} onClick={() => void go()}>{busy ? 'Reading…' : 'Bring in my patients'}</button>
-        <span className="text-sm text-slate-500">🔒 Patient names and history are kept in {ctx.status.storage.kind === 'spanner' ? 'your Spanner database' : 'a file on this server'} and are never sent to an AI model.</span></div>
     </Card>
   );
 }
@@ -108,7 +88,7 @@ export default function SettingsPage({ ctx }: { ctx: Ctx }) {
     <div>
       <PageHeader title="Settings" sub="Tell the app about your practice, bring in your patients, and see what is connected." />
       <Profile key={ctx.practice.name + ctx.practice.sample} ctx={ctx} />
-      <Import ctx={ctx} />
+      <SoftwareCard ctx={ctx} />
       <Connections ctx={ctx} />
       <Card><h2 className="h-section mb-1">Start over</h2><p className="muted mb-3">Erase everything and return to the sample practice.</p>{err && <ErrorNote error={err} />}<button className="btn btn-ghost !border-rose-300 !text-rose-700" onClick={() => void reset()}>Reset to the sample practice</button></Card>
     </div>

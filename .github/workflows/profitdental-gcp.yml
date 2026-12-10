@@ -25,6 +25,9 @@ name: ProfitDental on Google Cloud
 #   PROFITDENTAL_MCP_TOKEN          the token Claude uses on the connector; left out, the run makes one and
 #                                   keeps it in Secret Manager (the run summary says how to read it)
 #   META_PAGE_ID, META_PAGE_TOKEN, META_IG_USER_ID   posting to Facebook and Instagram
+#   OPENDENTAL_DEVELOPER_KEY, OPENDENTAL_CUSTOMER_KEY   read patients and the schedule from Open Dental's API
+#   OPENDENTAL_API_URL              only if Open Dental is not at api.opendental.com
+#   PROFITDENTAL_BRIDGE_TOKEN       lets the office bridge send Dentrix exports or Open Dental's Local API
 # No key is ever printed in this log.
 
 on:
@@ -141,6 +144,9 @@ jobs:
           K_CENTAURI_TOKEN: ${{ secrets.CENTAURI_TOKEN }}
           K_META_PAGE_TOKEN: ${{ secrets.META_PAGE_TOKEN }}
           K_PROFITDENTAL_MCP_TOKEN: ${{ secrets.PROFITDENTAL_MCP_TOKEN }}
+          K_OPENDENTAL_DEVELOPER_KEY: ${{ secrets.OPENDENTAL_DEVELOPER_KEY }}
+          K_OPENDENTAL_CUSTOMER_KEY: ${{ secrets.OPENDENTAL_CUSTOMER_KEY }}
+          K_PROFITDENTAL_BRIDGE_TOKEN: ${{ secrets.PROFITDENTAL_BRIDGE_TOKEN }}
         run: |
           # each key that is set here is kept as secret "profitdental-<name>"; a key set on an earlier run stays in use
           put() { # name value
@@ -150,7 +156,7 @@ jobs:
             if [ "$have" != "$2" ]; then printf '%s' "$2" | gcloud secrets versions add "$id" --project "$PROJECT" --data-file=- --quiet >/dev/null; fi
           }
           list=""; connected=""
-          for name in ANTHROPIC_API_KEY OPENAI_KEY GEMINI_KEY GROK_KEY META_KEY KIMI_KEY GLM_KEY CENTAURI_TOKEN META_PAGE_TOKEN PROFITDENTAL_MCP_TOKEN; do
+          for name in ANTHROPIC_API_KEY OPENAI_KEY GEMINI_KEY GROK_KEY META_KEY KIMI_KEY GLM_KEY CENTAURI_TOKEN META_PAGE_TOKEN PROFITDENTAL_MCP_TOKEN OPENDENTAL_DEVELOPER_KEY OPENDENTAL_CUSTOMER_KEY PROFITDENTAL_BRIDGE_TOKEN; do
             var="K_$name"; value="${!var}"; id="profitdental-$(echo "$name" | tr 'A-Z_' 'a-z-')"
             if [ -n "$value" ]; then echo "::add-mask::$value"; put "$name" "$value"
             elif [ "$name" = PROFITDENTAL_MCP_TOKEN ] && ! gcloud secrets describe "$id" --project "$PROJECT" >/dev/null 2>&1; then
@@ -181,6 +187,7 @@ jobs:
           CENTAURI_URL: ${{ secrets.CENTAURI_URL }}
           META_PAGE_ID: ${{ secrets.META_PAGE_ID }}
           META_IG_USER_ID: ${{ secrets.META_IG_USER_ID }}
+          OPENDENTAL_API_URL: ${{ secrets.OPENDENTAL_API_URL }}
         run: |
           # settings go in a file: the list of addresses has commas, which the command line would split on
           python3 - <<'PY'
@@ -192,7 +199,7 @@ jobs:
             'PROFITDENTAL_ALLOWED_EMAILS': e['ALLOWED'].strip(), 'PUBLIC_BASE_URL': f"https://{e['SITE']}.web.app",
           }
           if e.get('DATASET', '').strip(): env.update({'PROFITDENTAL_BQ_DATASET': e['DATASET'].strip(), 'PROFITDENTAL_BQ_LOCATION': 'US'})
-          for k in ('CENTAURI_URL', 'META_PAGE_ID', 'META_IG_USER_ID'):
+          for k in ('CENTAURI_URL', 'META_PAGE_ID', 'META_IG_USER_ID', 'OPENDENTAL_API_URL'):
             if e.get(k, '').strip(): env[k] = e[k].strip()
           # JSON is YAML: every value is a quoted string
           json.dump(env, open('/tmp/profitdental-env.yaml', 'w'), indent=1)

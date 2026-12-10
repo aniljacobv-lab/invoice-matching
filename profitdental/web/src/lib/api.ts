@@ -20,6 +20,7 @@ import type { LedgerStatus, LedgerEvent } from '../../../api/src/lib/centauri';
 import type { AuthPublic, User } from '../../../api/src/lib/auth';
 import type { FloorView, RoomView, SupplyLine, SupplierLine, MachineLine, WeekDemand, DemandForecast, SupplyState, MachineState } from '../../../api/src/lib/floor';
 import type { RoomKind, SupplyItem, Machine } from '../../../api/src/types';
+import type { PmsSystem, SyncStatus, ReadColumns } from '../../../api/src/lib/pms';
 
 export type { Practice, Piece, Opportunity, RevenueMetrics, Competitor, LocalEvent, ChannelKey, Kind, PrintFormat, CompetitorAnalysis, DemandView, Playbook, Partner, PayBenchmark, Readiness, StrategyView, Pillar, ChannelInfo, Check, Idea, ChannelStatus, PublishResult, PayResearch, Service, StorageStatus, WarehouseStatus, TrendMonth };
 export type PieceC = Piece & { checks: Check[] };
@@ -29,6 +30,8 @@ export type { Action, SeatReport, SeatKey, Stage, Kpi, What, Decision, AgentSett
 export type { RoomView, SupplyLine, SupplierLine, MachineLine, WeekDemand, DemandForecast, SupplyState, MachineState, RoomKind, SupplyItem, Machine };
 export type Floor = FloorView & { sampleBook: boolean; roomKinds: { key: RoomKind; name: string; icon: string; plain: string }[]; work: { key: string; name: string }[] };
 export type SupplyIn = Partial<Omit<SupplyItem, 'id' | 'onOrder'>>; export type MachineIn = Partial<Omit<Machine, 'id'>>;
+export interface Pms { systems: PmsSystem[]; connection: NonNullable<Practice['pms']> | null; sampleBook: boolean; openDental: SyncStatus; bridge: { configured: boolean }; tried: string }
+export type PmsImport = Pms & { counts: Record<string, number>; skipped: Record<string, number>; columns: Record<string, ReadColumns | undefined>; matchedByName: number; notes: string[] };
 export type Agents = Organization & { stages: { key: Stage; name: string; plain: string }[]; kpis: { key: Kpi; name: string; plain: string }[]; answers: Record<Stage, What[]>; record: Decision[]; recorded: number; sample: boolean };
 export type Session = AuthPublic & { user: User | null };
 export interface Status { ai: { available: boolean; model: string; reason?: string; providers: ProviderStatus[]; last: Answered | null }; channels: ChannelStatus[]; sampleBook: boolean; samplePractice: boolean; storage: StorageStatus; warehouse: WarehouseStatus; ledger: LedgerStatus; signIn: { mode: 'off' | 'firebase' | 'locked'; reason: string | null }; connector: boolean }
@@ -69,6 +72,9 @@ export const api = {
   agentLedger: (action: string) => call<{ status: LedgerStatus; subject?: string; events: LedgerEvent[] }>('GET', `/agents/ledger?action=${encodeURIComponent(action)}`),
   ask: (question: string) => call<{ question: string; answer: AgentAnswer; by: Answered | null }>('POST', '/agents/ask', { question }),
   askPanel: (question: string) => call<{ question: string; voices: PanelVoice[]; best: string | null }>('POST', '/agents/ask', { question, panel: true }),
+  pms: () => call<Pms>('GET', '/pms'),
+  syncOpenDental: () => call<Pms>('POST', '/pms/opendental/sync', {}),
+  pmsExports: (system: string, files: Record<string, string>) => call<PmsImport>('POST', '/pms/exports', { system, files }),
   floor: () => call<Floor>('GET', '/floor'),
   clearFloor: () => call<Floor>('POST', '/floor/clear', {}),
   addSupply: (s: SupplyIn) => call<Floor>('POST', '/floor/supplies', s),

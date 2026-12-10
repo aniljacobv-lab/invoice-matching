@@ -6,8 +6,9 @@ competition, and hire. Written for a dentist, not a marketer: every screen says 
 | Screen | What it does |
 |---|---|
 | **Today** | The three most valuable things to do this week, a local marketing tip, what is coming up |
-| **Your agents** | Eight agents watch the practice and prepare. One ranked list of decisions, each with its reason; you approve, change or say not now, and each agent learns from the answer. See below |
+| **Your agents** | Nine agents watch the practice and prepare. One ranked list of decisions, each with its reason; you approve, change or say not now, and each agent learns from the answer. See below |
 | **Profit plan** | Where the next open chair-hour and the next dollar should go: what to fill, what to promote, what to hold, and whether to add staff time. See below |
+| **Practice map** | Your rooms as a map: front desk, dentist's rooms, hygiene rooms, spare room, imaging, lab, sterilization. Each shows how full its chairs are, its machines and what is kept there. A twelve-week forecast of chair hours and of each kind of work; when each supply runs out, when to order and how much; what each supplier will cost; machines that are down or due a service. See below |
 | **Create** | Social posts, short videos, newsletters and print pieces (postcard, flyer, door hanger, poster). Checks each piece against dental advertising rules, then publishes or hands you the text to paste |
 | **Patients** | Who to contact and why, worked out from bookings and treatment history: overdue cleanings, unscheduled treatment, unused insurance benefits, missing-tooth follow-ups and more, each with a ready message. Production by month |
 | **Competitors** | How you compare with nearby practices, and the angles only you can claim |
@@ -32,7 +33,7 @@ npm start          # http://localhost:3002
 For development, run `npm --prefix api run dev` and `npm --prefix web run dev` (http://localhost:5175).
 
 ```bash
-npm test           # type check + 76 tests (2 need an emulator and are skipped without one)
+npm test           # type check + 94 tests (2 need an emulator and are skipped without one)
 ```
 
 ## The Profit plan: what the other tools do not do
@@ -90,8 +91,32 @@ Sources: [Dental Intelligence analytics](https://www.dentalintel.com/analytics),
 
 ## Your own data
 
-**Settings → Your practice** takes about five minutes. **Settings → Your patients** takes CSV exports
-from your practice software (Dentrix, Eaglesoft, Open Dental and others):
+**Settings → Your practice** takes about five minutes. **Settings → Your practice software** connects
+the system the office already runs:
+
+| System | How it connects | What you need |
+|---|---|---|
+| **Open Dental** | Its own REST API: patients, two years of completed work, planned treatment, the schedule ahead. Read in the background, then again every 24 hours (`OPENDENTAL_SYNC_HOURS`) | `OPENDENTAL_DEVELOPER_KEY` and `OPENDENTAL_CUSTOMER_KEY` on the server. If Open Dental only answers inside the office (the Local API on port 30222), run the office bridge instead |
+| **Dentrix** (installed in the office) | It has no web API. ProfitDental reads its report exports, chosen by hand in Settings or sent on a schedule by the office bridge | Four CSV exports: patient list, completed procedures, unscheduled treatment plans, appointment list. Direct database access exists only under Henry Schein One's Dentrix Developer Program agreement |
+| **Dentrix Ascend** | Its Power Reporting CSV exports, chosen by hand in Settings | The same four lists. A live connection needs the Dentrix Ascend API, which is given only to approved partners and is not published; nothing in ProfitDental calls it |
+| Any other | The same four CSV exports | |
+
+Exports are read whatever the columns are called ("Chart #", "Patient Name" as "Last, First", "Birth
+Date", "ADA Code", US dates, title lines above the header, commas, tabs or semicolons). After each read
+the screen lists which column it took for what, and what it could not use, so you can check it.
+
+**The office bridge** is a small program for one office computer (`api/src/bridge.ts`, run with
+`npm run bridge`). It reads Open Dental's Local API, or picks up the newest exports saved in one folder,
+and sends them to your ProfitDental address. It is refused unless `PROFITDENTAL_BRIDGE_TOKEN` is set on
+the server and it sends the same value; it sends only over https and prints counts, never a patient.
+Setup is in [DEPLOY.md](DEPLOY.md).
+
+None of these connections has been run against a real Open Dental, Dentrix or Dentrix Ascend system:
+they are built from the vendors' published field names and tested against stand-ins. Check the first
+counts against your own software. None of the three gives supply or equipment lists through an API, so
+the shelf and machines on the Practice map are entered in the app.
+
+The four lists, in ProfitDental's own column names:
 
 | File | Columns |
 |---|---|
@@ -153,11 +178,36 @@ app's own count; if BigQuery is down the app carries on and counts it itself.
 (`gcloud emulators spanner start`), `npm run spanner:apply` creates the instance and database too, and
 `npm test` runs the two emulator tests instead of skipping them.
 
+## The Practice map and the forecast
+
+- **Rooms.** Tiles for the front desk, dentist's rooms, hygiene rooms, spare room, imaging, lab and
+  sterilization, counted from your own numbers of dentists, hygienists and treatment rooms. Each shows
+  how booked its chairs are for four weeks, its machines, what is kept there, and whether anything in it
+  needs a hand.
+- **Demand, twelve weeks ahead.** For each chair: hours already booked, and hours expected by the time
+  the week arrives, against the hours it is staffed for. Expected work is the pace of your own completed
+  procedures (60% the last 13 weeks, 40% the last 52), nudged by your own seasons once there are two
+  years of history, and never below what is already booked. The same method is run on the last eight
+  weeks, where the answer is known, and the page says how far off it was. It is a pace forecast, not a
+  prediction of any one patient.
+- **Supplies.** Each supply has a count on the shelf, a minimum, a pack size and cost, a supplier, a
+  delivery time, and how many are used per visit or per kind of work. From the forecast the page works
+  out when the shelf runs out, the last day to order so the delivery lands in time, how many packs
+  cover six weeks, and the fees at risk if it is already late.
+- **Suppliers.** One order per supplier for today, the next date to order by, and expected spend for
+  the next three months, lab fees included.
+- **Machines.** Not working, service overdue, service due, or in service, with the visits and fees in
+  the next four weeks that depend on each.
+- **The Supply agent** turns these into decisions on Your agents: one order per supplier, a repair, a
+  service to book. On "exceptions only" an order is checked against your dollar limit by its cost.
+- The machines, counts and suppliers start as a made-up sample. "Ordered" records that you ordered;
+  ProfitDental does not send orders to a supplier.
+
 ## Your agents
 
 The capabilities of the Centauri agent on the P360 platform, brought to a dental practice.
 
-- **Eight seats.** Schedule, Patients, Marketing, Competitors, Demand, Community and Team each watch one
+- **Nine seats.** Schedule, Patients, Marketing, Competitors, Demand, Community, Team and Supply each watch one
   part of the practice; the Practice Chief sets their suggestions against each other.
 - **One list.** Every suggestion is ranked by what it is worth, how soon it is due, how sure the agent
   is, whether it serves a priority you set, and how often you have taken that agent's suggestions. Each
@@ -186,6 +236,8 @@ The capabilities of the Centauri agent on the P360 platform, brought to a dental
 | `OPENAI_KEY`, `GEMINI_KEY`, `GROK_KEY`, `META_KEY`, `KIMI_KEY`, `GLM_KEY` | The other frontier models: GPT, Gemini, Grok, Meta Muse, Kimi, GLM. Any, all or none. The first connected model answers; if it fails or is out of credit the next one does, and the app says who answered. Each provider's newest model is found from its own listing and tested before use. `PROFITDENTAL_AI_ORDER=gemini,anthropic` sets the order. Research uses only the ones that can search the web (Claude, GPT, Gemini, Grok) |
 | `CENTAURI_URL`, `CENTAURI_TOKEN` | Also write each answer you give an agent to your Centauri database |
 | `PROFITDENTAL_MCP_TOKEN` | Open the read-only connector for Claude and other assistants at `/mcp` |
+| `OPENDENTAL_DEVELOPER_KEY`, `OPENDENTAL_CUSTOMER_KEY` | Read the patient book from Open Dental's API. `OPENDENTAL_API_URL` for an address other than api.opendental.com, `OPENDENTAL_SYNC_HOURS` (default 24, 0 for by hand only), `OPENDENTAL_PACE_MS` (default 1100 between requests; 5100 on Open Dental's free tier), `OPENDENTAL_HISTORY_MONTHS` (default 24) |
+| `PROFITDENTAL_BRIDGE_TOKEN` | Accept the office bridge (16 characters or more) |
 | `PROFITDENTAL_AUTH=firebase`, `FIREBASE_PROJECT_ID`, `FIREBASE_WEB_API_KEY`, `PROFITDENTAL_ALLOWED_EMAILS` | Google sign-in: only the listed Google addresses (or `@domain`) get in, checked on the server for every request |
 | `META_PAGE_ID`, `META_PAGE_TOKEN` | Post pictures straight to your Facebook Page |
 | `META_IG_USER_ID`, `META_PAGE_TOKEN`, `PUBLIC_BASE_URL` | Post pictures straight to Instagram (Instagram fetches the picture from `PUBLIC_BASE_URL`) |
@@ -215,8 +267,10 @@ Cloud the way the Centauri agent is hosted.
   Cloud Run the app refuses every request until sign-in is chosen.
 - The agents prepare and keep the to-do list. They do not send a message, publish a post or book a
   patient by themselves, at any stage.
-- No model key, Centauri database or Google project was available where this was built, so those
-  connections are covered by tests with stand-ins and have not been run live.
+- No model key, Centauri database, Google project or dental practice system was available where this
+  was built, so those connections are covered by tests with stand-ins and have not been run live.
+- Dentrix Ascend's API and Dentrix's database are open only to signed partners, so those two connect
+  through report exports. Supplies and machines are entered by hand: no practice system offers them.
 - Pay figures are U.S. Bureau of Labor Statistics national medians (May 2024) for dentists, hygienists
   and dental assistants, adjusted for your area's cost of living. Front desk and office manager have no
   built-in figure; AI research fills them in.
@@ -230,7 +284,10 @@ Cloud the way the Centauri agent is hosted.
 api/   Fastify + TypeScript
   src/lib/        revenue, market, grow, team, content, publish: plain functions, no AI needed
   src/lib/plan.ts the Profit plan: chair time, profit per chair-hour, fill order, promote/hold, staffing
-  src/lib/agents.ts   the eight seats: one ranked list, disagreements, learning, how much each does alone
+  src/lib/floor.ts    the Practice map: rooms, 12-week demand forecast, supplies, suppliers, machines
+  src/lib/pms.ts      Open Dental's API, and Dentrix / Dentrix Ascend report exports
+  src/bridge.ts       the office bridge: sends Open Dental's Local API or a folder of exports
+  src/lib/agents.ts   the nine seats: one ranked list, disagreements, learning, how much each does alone
   src/lib/ai.ts       optional AI calls: Claude through the Anthropic SDK, the others through models.ts
   src/lib/models.ts   GPT, Gemini, Grok, Meta, Kimi, GLM: newest model picked and tested, fallback
   src/lib/centauri.ts the agents' record as facts in Centauri

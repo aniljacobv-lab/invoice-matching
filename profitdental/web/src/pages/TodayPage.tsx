@@ -41,6 +41,14 @@ export default function TodayPage({ ctx }: { ctx: Ctx }) {
         {d.plan.moves[0] && <p className="mt-3 text-sm text-slate-600"><strong className="text-slate-800">First:</strong> {d.plan.moves[0].title}.</p>}
       </Card>
 
+      {(d.floor.orderNow > 0 || d.floor.machines > 0) && <Card className="mb-6">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0 flex-1"><div className="text-sm font-bold uppercase tracking-wide text-brand-700">🗺️ Your rooms and shelf{d.floor.sample && <span className="ml-2 font-normal normal-case tracking-normal text-slate-500">sample shelf</span>}</div>
+            <p className="mt-1 text-lg font-semibold leading-snug text-slate-900">{d.floor.headline.charAt(0).toUpperCase() + d.floor.headline.slice(1)}</p></div>
+          <button className="btn btn-primary btn-sm" onClick={() => ctx.go('floor')}>Open the map →</button>
+        </div>
+      </Card>}
+
       {d.agents.waiting > 0 && <Card className="mb-6">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0 flex-1"><div className="text-sm font-bold uppercase tracking-wide text-brand-700">🏛️ Your agents</div>
