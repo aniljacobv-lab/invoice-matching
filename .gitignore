@@ -13,3 +13,9 @@ Thumbs.db
 *.swp
 .cache/
 .vite/
+
+# ProfitDental
+profitdental/api/dist/
+profitdental/web/dist/
+profitdental/api/.data/
+*.tsbuildinfo

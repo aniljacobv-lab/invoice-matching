@@ -1,0 +1,16 @@
+{
+  "name": "profitdental",
+  "version": "0.1.0",
+  "private": true,
+  "description": "ProfitDental: marketing, patient, competitor and hiring intelligence for a dental practice",
+  "scripts": {
+    "setup": "npm --prefix api install && npm --prefix web install",
+    "build": "npm --prefix web run build",
+    "start": "npm --prefix api run dev",
+    "test": "npm --prefix api run typecheck && npm --prefix api test",
+    "spanner:apply": "npm --prefix api run spanner:apply --"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
