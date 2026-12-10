@@ -90,7 +90,7 @@ test('the map has a tile for every kind of room the practice has, carries no pat
   assert.equal(v.sample, true); assert.deepEqual(v.rooms.map((r) => r.kind), ['front', 'doctor', 'hygiene', 'spare', 'imaging', 'lab', 'steri'].filter((k) => rc[k as keyof typeof rc] > 0));
   assert.equal(rc.doctor + rc.hygiene + rc.spare, P.operatories);
   for (const r of v.rooms) { assert.ok(r.facts.length >= 1 && r.facts.every((f) => !/undefined|NaN/.test(f)), r.kind); assert.equal(r.attention > 0, r.worst !== 'ok'); }
-  assert.ok(v.rooms.find((r) => r.kind === 'hygiene')!.chair && v.rooms.find((r) => r.kind === 'front')!.chair === null); assert.match(v.rooms[0]!.facts.join(' '), /120 patients/);
+  assert.ok(v.rooms.find((r) => r.kind === 'hygiene')!.chair && v.rooms.find((r) => r.kind === 'front')!.chair === null); assert.match(v.rooms[0]!.facts.join(' '), /120 follow-ups waiting/);
   assert.equal(v.rooms.reduce((t, r) => t + r.machines.length, 0), sampleFloor(TODAY).machines.length); assert.equal(v.rooms.reduce((t, r) => t + r.supplies.length, 0), sampleFloor(TODAY).supplies.length);
   /* a practice with no hygienist and four rooms: no hygiene tile, and the cleanings go to the dentist's chair */
   const solo = floorView({ ...P, hygienists: 0, operatories: 2 }, book, TODAY, items, ch, { toCall: 0, newPatientWaitDays: 0 });

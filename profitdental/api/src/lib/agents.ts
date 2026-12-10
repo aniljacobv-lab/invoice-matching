@@ -23,7 +23,7 @@ import type { CompetitorAnalysis, DemandView } from './market.js';
 import type { StrategyView } from './content.js';
 import type { Idea } from './ideas.js';
 import type { Partner } from './grow.js';
-import type { FloorView } from './floor.js';
+import { nice, type FloorView } from './floor.js';
 import { TOPICS } from './topics.js';
 
 export type SeatKey = 'chief' | 'schedule' | 'patients' | 'marketing' | 'market' | 'demand' | 'growth' | 'team' | 'supplies';
@@ -182,7 +182,7 @@ export function suggestions(i: Inputs): Draft[] {
         out.push({ ...base, id: `supplies:order:${slug(s.name)}`, title: `Order ${plural(both.length, 'item')} from ${s.name} today (about ${money(cost)})`, value: now.reduce((t, l) => t + l.atRisk, 0), cost, days: 1, confidence: sure,
           why: `${now.map((l) => `${l.name}: ${l.why}`).join(' ')}${soon.length ? ` Add to the same order, since they are due within two weeks: ${soon.map((l) => l.name).join(', ')}.` : ''} A delivery takes about ${plural(s.leadDays, 'day')}.` }); }
       else if (soon.length) { const by = soon.map((l) => l.orderBy!).sort()[0]!; const cost = soon.reduce((t, l) => t + l.orderCost, 0);
-        out.push({ ...base, id: `supplies:order:${slug(s.name)}`, title: `Order ${plural(soon.length, 'item')} from ${s.name} by ${by} (about ${money(cost)})`, value: 0, cost, days: Math.max(1, daysBetween(today, by)), confidence: sure - 4,
+        out.push({ ...base, id: `supplies:order:${slug(s.name)}`, title: `Order ${plural(soon.length, 'item')} from ${s.name} by ${nice(by, today)} (about ${money(cost)})`, value: 0, cost, days: Math.max(1, daysBetween(today, by)), confidence: sure - 4,
           why: `${soon.map((l) => `${l.name} (${l.orderPacks} pack${l.orderPacks === 1 ? '' : 's'})`).join(', ')}. Ordered by then, each arrives before its shelf drops under the minimum.` }); }
     }
     for (const m of i.floor.machines.filter((x) => x.state !== 'ok')) out.push({ id: `supplies:${m.state === 'down' ? 'fix' : 'service'}:${m.id}`, seat: 'supplies', kpi: 'supplies', services: [], direction: null, routine: m.state !== 'down', person: false, link: 'floor/machines',

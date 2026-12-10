@@ -18,6 +18,8 @@ export const FORECAST_WEEKS = 12, BACKTEST_WEEKS = 8, ORDER_COVER_WEEKS = 6, SOO
 const DAY = 864e5;
 const addDays = (d: ISODate, n: number): ISODate => new Date(Date.parse(d + 'T00:00:00Z') + n * DAY).toISOString().slice(0, 10);
 const daysBetween = (a: ISODate, b: ISODate) => Math.round((Date.parse(b + 'T00:00:00Z') - Date.parse(a + 'T00:00:00Z')) / DAY);
+/** a date as a person says it: Dec 17, with the year only when it is not this one */
+export const nice = (d: ISODate, today?: ISODate) => new Date(d + 'T12:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric', ...(today && d.slice(0, 4) !== today.slice(0, 4) ? { year: 'numeric' } : {}), timeZone: 'UTC' });
 const r1 = (n: number) => Math.round(n * 10) / 10;
 const sum = (a: number[]) => a.reduce((s, x) => s + x, 0);
 const mean = (a: number[]) => (a.length ? sum(a) / a.length : 0);
@@ -71,7 +73,7 @@ export function sampleFloor(today: ISODate): Floor {
       s('s-wipes', 'Surface disinfectant wipes', 'steri', 'wipe', 1500, 640, 160, 11, A, 3, 3),
       s('s-prophy', 'Prophy paste cups', 'hygiene', 'cup', 150, 100, 200, 32, A, 3, 0, { hygiene: 1, child: 1, perio: 1 }),
       s('s-varnish', 'Fluoride varnish', 'hygiene', 'dose', 60, 25, 50, 65, A, 3, 0, { child: 1, hygiene: 0.3 }),
-      s('s-sealant', 'Sealant material', 'hygiene', 'tooth', 50, 20, 40, 85, A, 3, 0, { sealants: 4 }),
+      s('s-sealant', 'Sealant material', 'hygiene', 'application', 50, 20, 40, 85, A, 3, 0, { sealants: 4 }),
       s('s-anesthetic', 'Anesthetic cartridges', 'doctor', 'cartridge', 180, 100, 50, 42, A, 3, 0, { filling: 1.5, crown: 2, rootcanal: 3, implant: 3, extraction: 2, deep: 2 }),
       s('s-composite', 'Composite capsules', 'doctor', 'capsule', 34, 30, 20, 58, A, 3, 0, { filling: 2 }),
       s('s-bond', 'Bonding agent', 'doctor', 'use', 140, 50, 100, 95, A, 3, 0, { filling: 1, crown: 0.5 }),
@@ -189,6 +191,8 @@ export interface SupplyLine {
   orderPacks: number; orderUnits: number; orderCost: number; spend4: number; spend12: number;
   /** production that needs this supply in the days it would be missing if nothing is ordered today */
   atRisk: number; usedBy: string[];
+  /** as entered, for the edit form */
+  perVisit: number; uses: Record<string, number>;
 }
 export interface SupplierLine { name: string; leadDays: number; items: number; orderNow: { id: string; name: string; packs: number; cost: number }[]; orderNowCost: number; nextOrderBy: ISODate | null; spend4: number; spend12: number; monthly: { month: string; spend: number }[] }
 export interface SupplyForecast { lines: SupplyLine[]; suppliers: SupplierLine[]; orderNowCost: number; spend4: number; spend12: number; atRisk: number }
@@ -200,7 +204,7 @@ export function supplies(floor: Floor, d: DemandForecast, items: ItemEconomics[]
     const perWeek = mean(weekly); const unitCost = s.packCost / Math.max(1, s.packSize); const usedBy = Object.keys(s.uses).filter((k) => WORK.some((w) => w.key === k));
     const spend = (n: number) => Math.round(sum(weekly.slice(0, n)) * unitCost);
     const base = { id: s.id, name: s.name, where: s.where, unit: s.unit, supplier: s.supplier, leadDays: s.leadDays, onHand: s.onHand, par: s.par, packSize: s.packSize, packCost: s.packCost, madeToOrder: !!s.madeToOrder, onOrder: s.onOrder ?? null,
-      perWeek: r1(perWeek), weekly: weekly.map(r1), spend4: spend(4), spend12: spend(12), usedBy };
+      perWeek: r1(perWeek), weekly: weekly.map(r1), spend4: spend(4), spend12: spend(12), usedBy, perVisit: s.perVisit, uses: s.uses };
     if (s.madeToOrder) return { ...base, daysOfCover: null, runsOut: null, orderBy: null, state: 'made', why: `Made for each patient. About ${r1(sum(weekly.slice(0, 4)))} in the next four weeks; allow ${s.leadDays} days for each to come back.`, orderPacks: 0, orderUnits: 0, orderCost: 0, atRisk: 0 };
     if (perWeek <= 0) return { ...base, daysOfCover: null, runsOut: null, orderBy: null, state: 'idle', why: 'Nothing on the forecast uses it.', orderPacks: 0, orderUnits: 0, orderCost: 0, atRisk: 0 };
     /* the shelf, day by day: what is on hand, less each day's use, plus an order already on its way */
@@ -218,7 +222,7 @@ export function supplies(floor: Floor, d: DemandForecast, items: ItemEconomics[]
     const atRisk = lateBy > 0 ? Math.round(sum(usedBy.map((k) => (d.weeks[Math.min(FORECAST_WEEKS - 1, Math.floor(runOut / 7))]!.items[k]?.expected ?? 0) / 7 * lateBy * fee(k)))) : 0;
     const why = state === 'out' ? `None on the shelf${s.onOrder ? '' : ' and none on order'}.`
       : lateBy > 0 ? `Runs out in about ${runOut} day${runOut === 1 ? '' : 's'}, and a delivery takes ${s.leadDays}. Order today${atRisk ? `: about $${atRisk.toLocaleString('en-US')} of work needs it in the gap` : ''}.`
-      : state === 'now' ? `Order today so it arrives before the shelf drops under ${s.par}.` : state === 'soon' ? `Order by ${addDays(today, orderDay)} so it arrives before the shelf drops under ${s.par}.`
+      : state === 'now' ? `Order today so it arrives before the shelf drops under ${s.par}.` : state === 'soon' ? `Order by ${nice(addDays(today, orderDay), today)} so it arrives before the shelf drops under ${s.par}.`
       : daysOfCover !== null ? `Enough for about ${Math.round(daysOfCover / 7)} weeks.` : 'Enough for the next twelve weeks.';
     return { ...base, daysOfCover, runsOut: runOut >= 0 ? addDays(today, runOut) : null, orderBy: orderDay >= 0 ? addDays(today, orderDay) : null, state, why, orderPacks, orderUnits: orderPacks * s.packSize, orderCost: Math.round(orderPacks * s.packCost), atRisk };
   });
@@ -238,7 +242,7 @@ export function supplies(floor: Floor, d: DemandForecast, items: ItemEconomics[]
 
 /* ── machines: what depends on each, and when it is due a service ────────── */
 export type MachineState = 'down' | 'overdue' | 'due' | 'ok';
-export interface MachineLine { id: string; name: string; room: RoomKind; state: MachineState; why: string; nextService: ISODate | null; lastService: ISODate | null; serviceEveryMonths: number; note: string; uses: string[]; procedures4: number; production4: number; perWeek: number }
+export interface MachineLine { id: string; name: string; room: RoomKind; state: MachineState; why: string; nextService: ISODate | null; lastService: ISODate | null; serviceEveryMonths: number; note: string; uses: string[]; all: boolean; procedures4: number; production4: number; perWeek: number }
 export function machines(floor: Floor, d: DemandForecast, items: ItemEconomics[], today: ISODate): MachineLine[] {
   const fee = (key: string) => items.find((i) => i.key === key)?.fee ?? 0;
   const out = floor.machines.map((m): MachineLine => {
@@ -247,8 +251,8 @@ export function machines(floor: Floor, d: DemandForecast, items: ItemEconomics[]
     const next = m.serviceEveryMonths > 0 && m.lastService ? addDays(m.lastService, Math.round(m.serviceEveryMonths * 30.4)) : null; const inDays = next ? daysBetween(today, next) : null;
     const state: MachineState = m.status === 'down' ? 'down' : inDays !== null && inDays < 0 ? 'overdue' : inDays !== null && inDays <= 30 ? 'due' : 'ok';
     const depends = `${Math.round(procedures4)} visits in the next four weeks depend on it (about $${Math.round(production4).toLocaleString('en-US')})`;
-    const why = state === 'down' ? `Not working. ${depends}.` : state === 'overdue' ? `Its service was due ${next}. ${depends}.` : state === 'due' ? `Service due ${next}. ${depends}.` : next ? `Next service ${next}.` : 'No service schedule set.';
-    return { id: m.id, name: m.name, room: m.room, state, why, nextService: next, lastService: m.lastService ?? null, serviceEveryMonths: m.serviceEveryMonths, note: m.note ?? '', uses: keys, procedures4: Math.round(procedures4), production4: Math.round(production4), perWeek: r1(procedures4 / 4) };
+    const why = state === 'down' ? `Not working. ${depends}.` : state === 'overdue' ? `Its service was due ${nice(next!, today)}. ${depends}.` : state === 'due' ? `Service due ${nice(next!, today)}. ${depends}.` : next ? `Next service ${nice(next, today)}.` : 'No service schedule set.';
+    return { id: m.id, name: m.name, room: m.room, state, why, nextService: next, lastService: m.lastService ?? null, serviceEveryMonths: m.serviceEveryMonths, note: m.note ?? '', uses: keys, all: m.uses.includes('all'), procedures4: Math.round(procedures4), production4: Math.round(production4), perWeek: r1(procedures4 / 4) };
   });
   const rank: Record<MachineState, number> = { down: 0, overdue: 1, due: 2, ok: 3 };
   return out.sort((a, b) => rank[a.state] - rank[b.state] || b.production4 - a.production4);
@@ -267,7 +271,7 @@ export function floorView(practice: Practice, book: PatientBook, today: ISODate,
     const p = CHAIR_OF[k.key]; const c = p && chairList.find((x) => x.provider === p); const ms = mach.filter((m) => m.room === k.key); const ss = sup.lines.filter((l) => l.where === k.key);
     const bad = ms.filter((m) => m.state === 'down').length + ss.filter((l) => l.state === 'out' || l.state === 'now').length; const warn = ms.filter((m) => m.state === 'overdue' || m.state === 'due').length + ss.filter((l) => l.state === 'soon').length;
     const hours = p ? r1(sum(four.map((w) => w.chairs[p].expected))) : 0;
-    const facts = k.key === 'front' ? [`${next7} appointment${next7 === 1 ? '' : 's'} to confirm in the next seven days`, `${lists.toCall} patients on the follow-up lists`, `A new patient waits ${lists.newPatientWaitDays} day${lists.newPatientWaitDays === 1 ? '' : 's'} for a first visit`]
+    const facts = k.key === 'front' ? [`${next7} appointment${next7 === 1 ? '' : 's'} to confirm in the next seven days`, `${lists.toCall.toLocaleString('en-US')} follow-up${lists.toCall === 1 ? '' : 's'} waiting on the patient lists`, `A new patient waits ${lists.newPatientWaitDays} day${lists.newPatientWaitDays === 1 ? '' : 's'} for a first visit`]
       : p ? [c ? `${c.pct}% booked for the next four weeks, ${c.open} hours open` : 'Not staffed', `About ${hours} hours of work expected in those weeks`]
       : k.key === 'lab' ? [`About ${Math.round(labCases)} cases go out to the lab in the next four weeks`]
       : k.key === 'steri' ? [`About ${week.visits} visits this week: around ${loads} instrument load${loads === 1 ? '' : 's'} a day`, `${sup.lines.filter((l) => l.where === 'steri').length} everyday supplies kept here`]
@@ -277,7 +281,7 @@ export function floorView(practice: Practice, book: PatientBook, today: ISODate,
   const now = sup.lines.filter((l) => l.state === 'out' || l.state === 'now').length; const svc = mach.filter((m) => m.state !== 'ok').length;
   const full = (['hygiene', 'doctor'] as Provider[]).map((p) => ({ p, wk: d.weeks.find((w) => w.chairs[p].capacity > 0 && w.chairs[p].expected > w.chairs[p].capacity) })).find((x) => x.wk);
   const headline = [now ? `${now} suppl${now === 1 ? 'y needs' : 'ies need'} ordering today (about $${sup.orderNowCost.toLocaleString('en-US')})` : 'Nothing needs ordering today', svc ? `${svc} machine${svc === 1 ? ' needs' : 's need'} attention` : 'every machine is in service',
-    full ? `the ${full.p === 'hygiene' ? 'hygiene' : 'dentist’s'} chairs are expected to be over their staffed hours the week of ${full.wk!.start}` : 'no chair is expected to run over its staffed hours in the next twelve weeks'].join('; ') + '.';
+    full ? `the ${full.p === 'hygiene' ? 'hygiene' : 'dentist’s'} chairs are expected to be over their staffed hours the week of ${nice(full.wk!.start, today)}` : 'no chair is expected to run over its staffed hours in the next twelve weeks'].join('; ') + '.';
   return { today, sample: !!floor.sample, rooms, demand: d, supply: sup, machines: mach, headline, workNames: Object.fromEntries(WORK.map((w) => [w.key, w.name])) };
 }
 /** the floor in a few lines for an AI model and for assistants: counts and dollars only */

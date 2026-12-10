@@ -108,7 +108,7 @@ export default function AgentsPage({ ctx }: { ctx: Ctx }) {
 
   return (
     <div>
-      <PageHeader title="Your agents" sub="Eight agents watch the practice and get the work ready. They ask; you decide. Every answer is kept, and each agent learns from it." />
+      <PageHeader title="Your agents" sub="Nine agents watch the practice and get the work ready. They ask; you decide. Every answer is kept, and each agent learns from it." />
       {org.sample && <SampleNote>These suggestions are worked out from the <strong>sample practice</strong>. Your answers here are real and are kept, so you can try it. <a className="font-semibold underline" href="#/settings">Bring in your own patients →</a></SampleNote>}
       <div className="mb-6 grid grid-cols-2 gap-4 lg:grid-cols-4">
         <Stat label="Waiting for you" value={String(org.ask.length)} hint="suggestions to answer" />
@@ -136,7 +136,7 @@ export default function AgentsPage({ ctx }: { ctx: Ctx }) {
 
       <AskAgents ctx={ctx} />
 
-      <h2 className="h-section mb-1">The eight agents</h2>
+      <h2 className="h-section mb-1">The nine agents</h2>
       <p className="muted mb-3">Choose how much each one does on its own. Hiring and anything two agents disagree about always come back to you.</p>
       <div className="mb-6 grid gap-4 md:grid-cols-2">{org.seats.map((s) => (
         <Card key={s.key}>

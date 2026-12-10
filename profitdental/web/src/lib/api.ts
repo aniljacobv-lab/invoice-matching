@@ -18,12 +18,17 @@ import type { Organization, Action, SeatReport, SeatKey, Stage, Kpi, What, Decis
 import type { ProviderStatus, Answered, AgentAnswer, PanelVoice } from '../../../api/src/lib/ai';
 import type { LedgerStatus, LedgerEvent } from '../../../api/src/lib/centauri';
 import type { AuthPublic, User } from '../../../api/src/lib/auth';
+import type { FloorView, RoomView, SupplyLine, SupplierLine, MachineLine, WeekDemand, DemandForecast, SupplyState, MachineState } from '../../../api/src/lib/floor';
+import type { RoomKind, SupplyItem, Machine } from '../../../api/src/types';
 
 export type { Practice, Piece, Opportunity, RevenueMetrics, Competitor, LocalEvent, ChannelKey, Kind, PrintFormat, CompetitorAnalysis, DemandView, Playbook, Partner, PayBenchmark, Readiness, StrategyView, Pillar, ChannelInfo, Check, Idea, ChannelStatus, PublishResult, PayResearch, Service, StorageStatus, WarehouseStatus, TrendMonth };
 export type PieceC = Piece & { checks: Check[] };
 export type { ChairPlan, ItemEconomics, Signal, Staffing, Move, Schedule };
 export type Plan = PlanCore & { sample: boolean };
 export type { Action, SeatReport, SeatKey, Stage, Kpi, What, Decision, AgentSettings, ProviderStatus, Answered, AgentAnswer, PanelVoice, LedgerStatus, LedgerEvent, User };
+export type { RoomView, SupplyLine, SupplierLine, MachineLine, WeekDemand, DemandForecast, SupplyState, MachineState, RoomKind, SupplyItem, Machine };
+export type Floor = FloorView & { sampleBook: boolean; roomKinds: { key: RoomKind; name: string; icon: string; plain: string }[]; work: { key: string; name: string }[] };
+export type SupplyIn = Partial<Omit<SupplyItem, 'id' | 'onOrder'>>; export type MachineIn = Partial<Omit<Machine, 'id'>>;
 export type Agents = Organization & { stages: { key: Stage; name: string; plain: string }[]; kpis: { key: Kpi; name: string; plain: string }[]; answers: Record<Stage, What[]>; record: Decision[]; recorded: number; sample: boolean };
 export type Session = AuthPublic & { user: User | null };
 export interface Status { ai: { available: boolean; model: string; reason?: string; providers: ProviderStatus[]; last: Answered | null }; channels: ChannelStatus[]; sampleBook: boolean; samplePractice: boolean; storage: StorageStatus; warehouse: WarehouseStatus; ledger: LedgerStatus; signIn: { mode: 'off' | 'firebase' | 'locked'; reason: string | null }; connector: boolean }
@@ -36,6 +41,7 @@ export interface Today {
   content: { glance: StrategyView['glance']; gaps: { name: string; gap: number }[]; dueThisWeek: { id: string; title: string; kind: Kind; stage: string; date: string }[]; waiting: number };
   events: LocalEvent[]; hiring: Readiness;
   agents: { waiting: number; todo: number; conflicts: number; worth: number; top: { id: string; seat: SeatKey; title: string; value: number; reason: string }[] };
+  floor: { headline: string; orderNow: number; orderNowCost: number; machines: number; sample: boolean };
   plan: { headline: string; moves: Move[]; chairs: { provider: string; label: string; pct: number; open: number; state: 'open' | 'tight' | 'full' }[] };
 }
 
@@ -63,6 +69,17 @@ export const api = {
   agentLedger: (action: string) => call<{ status: LedgerStatus; subject?: string; events: LedgerEvent[] }>('GET', `/agents/ledger?action=${encodeURIComponent(action)}`),
   ask: (question: string) => call<{ question: string; answer: AgentAnswer; by: Answered | null }>('POST', '/agents/ask', { question }),
   askPanel: (question: string) => call<{ question: string; voices: PanelVoice[]; best: string | null }>('POST', '/agents/ask', { question, panel: true }),
+  floor: () => call<Floor>('GET', '/floor'),
+  clearFloor: () => call<Floor>('POST', '/floor/clear', {}),
+  addSupply: (s: SupplyIn) => call<Floor>('POST', '/floor/supplies', s),
+  saveSupply: (id: string, s: SupplyIn) => call<Floor>('PUT', `/floor/supplies/${id}`, s),
+  removeSupply: (id: string) => call<Floor>('DELETE', `/floor/supplies/${id}`),
+  supplyOrdered: (id: string, packs: number) => call<Floor>('POST', `/floor/supplies/${id}/ordered`, { packs }),
+  supplyReceived: (id: string, qty?: number) => call<Floor>('POST', `/floor/supplies/${id}/received`, qty === undefined ? {} : { qty }),
+  supplierOrdered: (supplier: string) => call<Floor & { ordered: { id: string; name: string; packs: number; cost: number }[] }>('POST', '/floor/suppliers/ordered', { supplier }),
+  addMachine: (m: MachineIn) => call<Floor>('POST', '/floor/machines', m),
+  saveMachine: (id: string, m: MachineIn) => call<Floor>('PUT', `/floor/machines/${id}`, m),
+  removeMachine: (id: string) => call<Floor>('DELETE', `/floor/machines/${id}`),
   status: () => call<Status>('GET', '/status'),
   catalog: () => call<Catalog>('GET', '/catalog'),
   practice: () => call<Practice>('GET', '/practice'),
