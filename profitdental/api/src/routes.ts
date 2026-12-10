@@ -22,6 +22,8 @@ import { channelStatuses, publish } from './lib/publish.js';
 import { importBook, IMPORT_COLUMNS } from './lib/importer.js';
 import { suggestions, organize, decide, settingsOf, effective, SEATS, STAGES, KPIS, ANSWERS, type Organization } from './lib/agents.js';
 import { NO_LEDGER, type Ledger } from './lib/centauri.js';
+import { PMS_SYSTEMS, fromExports, createOpenDentalSync, type OpenDentalConfig, type PullResult, type PmsKey, type PmsVia } from './lib/pms.js';
+import { timingSafeEqual } from 'node:crypto';
 import { floorView, floorBrief, floorOf, ROOM_KINDS, type FloorView } from './lib/floor.js';
 import type { McpTool } from './lib/mcp.js';
 import type { AuthPublic } from './lib/auth.js';
@@ -52,7 +54,7 @@ const MachineIn = z.object({ name: z.string().min(1).max(80), room: Room, uses: 
 
 const NO_WAREHOUSE: WarehouseStatus = { configured: false, connected: false, where: '', syncing: false, lastSyncAt: null, lastError: null, tables: [] };
 
-export async function routes(app: FastifyInstance, store: Store, mediaDir: string, { warehouse = null, mirror = async () => null, ledger = null, expose, auth = null, connector = false }: { warehouse?: Warehouse | null; mirror?: () => Promise<WarehouseStatus | null>; ledger?: Ledger | null; expose?: (v: { tools: McpTool[] }) => void; auth?: AuthPublic | null; connector?: boolean } = {}) {
+export async function routes(app: FastifyInstance, store: Store, mediaDir: string, { warehouse = null, mirror = async () => null, ledger = null, expose, auth = null, connector = false, pms = {} }: { pms?: { openDental?: OpenDentalConfig | null; fetchFn?: typeof fetch; bridgeToken?: string; everyHours?: number }; warehouse?: Warehouse | null; mirror?: () => Promise<WarehouseStatus | null>; ledger?: Ledger | null; expose?: (v: { tools: McpTool[] }) => void; auth?: AuthPublic | null; connector?: boolean } = {}) {
   const bad = (reply: FastifyReply, message: string, code = 400) => reply.code(code).send({ error: message });
   const needAi = (reply: FastifyReply) => { const s = aiStatus(); if (!s.available) { bad(reply, s.reason || 'AI is not connected.', 409); return false; } return true; };
   const aiFail = (reply: FastifyReply, e: unknown) => bad(reply, e instanceof Error ? e.message : String(e), e instanceof AiError ? e.status : 500);
@@ -107,6 +109,36 @@ export async function routes(app: FastifyInstance, store: Store, mediaDir: strin
       agents: (() => { const o = org(); return { waiting: o.ask.length, todo: o.todo.length + o.handled.length, conflicts: o.conflicts.length, worth: o.worth, top: o.ask.slice(0, 3).map((a) => ({ id: a.id, seat: a.seat, title: a.title, value: a.value, reason: a.reason })) }; })(),
       floor: (() => { const f = floor(); return { headline: f.headline, orderNow: f.supply.lines.filter((l) => l.state === 'out' || l.state === 'now').length, orderNowCost: f.supply.orderNowCost, machines: f.machines.filter((m) => m.state !== 'ok').length, sample: f.sample }; })(),
       plan: { headline: p.headline, moves: p.moves.slice(0, 3), chairs: p.chairs.map((c) => ({ provider: c.provider, label: c.label, pct: c.pct, open: c.open, state: c.state })) } };
+  });
+
+  /* the practice's own software: Open Dental through its API, Dentrix and Dentrix Ascend through their exports or the office bridge */
+  const SystemKey = z.enum(['opendental', 'dentrix', 'ascend', 'other']); const Files = z.object({ patients: z.string().min(1), visits: z.string().optional(), plans: z.string().optional(), appointments: z.string().optional() });
+  const BookIn = z.object({ patients: z.array(z.object({ id: z.string().min(1), firstName: z.string(), lastName: z.string(), dob: Day, phone: z.string(), email: z.string(), insurance: z.string().nullable(), benefitMax: z.number().optional(), benefitRemaining: z.number().optional(), memberPlan: z.boolean(), doNotContact: z.boolean().optional() })).min(1),
+    visits: z.array(z.object({ patientId: z.string(), date: Day, codes: z.array(z.object({ code: z.string(), fee: z.number() })) })), plans: z.array(z.object({ id: z.string(), patientId: z.string(), code: z.string(), fee: z.number(), proposedOn: Day, status: z.enum(['proposed', 'scheduled', 'completed', 'declined']) })), appointments: z.array(z.object({ patientId: z.string(), date: Day, type: z.string() })) });
+  const takeBook = (system: PmsKey, via: PmsVia, r: Pick<PullResult, 'book' | 'counts' | 'skipped' | 'notes'>) => { store.refreshBook(r.book); store.practice = { ...store.practice, pms: { system, via, at: new Date().toISOString(), counts: r.counts, skipped: r.skipped, notes: r.notes.slice(0, 12) } }; store.save(); };
+  const odSync = createOpenDentalSync(pms.openDental ?? null, (r) => takeBook('opendental', 'api', r), { ...(pms.fetchFn ? { fetchFn: pms.fetchFn } : {}), everyHours: pms.everyHours ?? 0, log: { error: (...a) => app.log.error(a.join(' ')) } });
+  app.addHook('onClose', async () => { odSync.stop(); await odSync.done(); });
+  const bridgeToken = (pms.bridgeToken ?? '').trim(); const bridgeOk = (h: string | undefined) => { const got = Buffer.from((h ?? '').replace(/^Bearer\s+/i, '')), want = Buffer.from(bridgeToken); return bridgeToken.length >= 16 && got.length === want.length && timingSafeEqual(got, want); };
+  const pmsView = () => ({ systems: PMS_SYSTEMS, connection: store.practice.pms ?? null, sampleBook: store.usingSampleBook, openDental: odSync.status(), bridge: { configured: bridgeToken.length >= 16 }, tried: 'None of these connections has been run against a real Open Dental, Dentrix or Dentrix Ascend system yet. Check the first counts against your own software before relying on them.' });
+  app.get('/pms', async () => pmsView());
+  app.post('/pms/opendental/sync', async (_req, reply) => {
+    const s = odSync.status(); if (!s.configured) return bad(reply, 'Open Dental is not connected. Set OPENDENTAL_DEVELOPER_KEY and OPENDENTAL_CUSTOMER_KEY on the server.', 409);
+    if (!odSync.start()) return bad(reply, 'A read from Open Dental is already running.', 409); return pmsView();
+  });
+  app.post('/pms/exports', async (req, reply) => {
+    const b = z.object({ system: SystemKey, files: Files }).safeParse(req.body); if (!b.success) return bad(reply, 'Choose your practice software and at least the patient list.');
+    const r = fromExports(b.data.files); if (!r.book.patients.length) return reply.code(400).send({ error: 'No patients could be read from that file.', columns: r.columns, notes: r.notes });
+    takeBook(b.data.system, 'exports', r); return { counts: r.counts, skipped: r.skipped, columns: r.columns, matchedByName: r.matchedByName, notes: r.notes, ...pmsView() };
+  });
+  /** from the bridge on an office computer: closed unless PROFITDENTAL_BRIDGE_TOKEN is set, and it answers with counts only */
+  app.post('/pms/push', async (req, reply) => {
+    if (!bridgeToken) return bad(reply, 'The bridge is not switched on. Set PROFITDENTAL_BRIDGE_TOKEN on the server.', 404); if (!bridgeOk(req.headers.authorization)) return bad(reply, 'The bridge token is not right.', 401);
+    const b = z.object({ system: SystemKey, files: Files.optional(), book: BookIn.optional(), notes: z.array(z.string().max(300)).max(12).optional() }).safeParse(req.body); if (!b.success || (!b.data.files && !b.data.book)) return bad(reply, 'Send the practice software’s name and either its export files or a patient book.');
+    if (b.data.files) { const r = fromExports(b.data.files); if (!r.book.patients.length) return reply.code(400).send({ error: 'No patients could be read from that file.', columns: r.columns, notes: r.notes }); takeBook(b.data.system, 'bridge', r); return { counts: r.counts, skipped: r.skipped, notes: r.notes }; }
+    const book = b.data.book!; const known = new Set(book.patients.map((p) => p.id)); const kept = { patients: book.patients, visits: book.visits.filter((v) => known.has(v.patientId)), plans: book.plans.filter((p) => known.has(p.patientId)), appointments: book.appointments.filter((a) => known.has(a.patientId)) };
+    const counts = { patients: kept.patients.length, visits: kept.visits.length, plans: kept.plans.length, appointments: kept.appointments.length };
+    const skipped = { patients: 0, visits: book.visits.length - kept.visits.length, plans: book.plans.length - kept.plans.length, appointments: book.appointments.length - kept.appointments.length };
+    takeBook(b.data.system, 'bridge', { book: kept as PullResult['book'], counts, skipped, notes: b.data.notes ?? [] }); return { counts, skipped, notes: b.data.notes ?? [] };
   });
 
   /* the practice map. The first change turns the sample shelf into the practice's own. */

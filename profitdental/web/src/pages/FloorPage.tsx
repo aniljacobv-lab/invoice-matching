@@ -300,7 +300,7 @@ export default function FloorPage({ ctx }: { ctx: Ctx }) {
 
       <h2 className="h-section mb-1">Your rooms</h2>
       <p className="muted mb-3">Choose a room to see what is in it.</p>
-      <div className="mb-4 grid grid-cols-1 gap-3 rounded-2xl border-2 border-dashed border-stone-300 bg-stone-100/60 p-3 sm:grid-cols-2 lg:grid-cols-4">{f.rooms.map((r) => <RoomTile key={r.kind} r={r} on={room === r.kind} pick={() => setRoom(room === r.kind ? null : r.kind)} />)}</div>
+      <div className="mb-4 grid grid-cols-1 gap-3 rounded-2xl border-2 border-dashed border-stone-300 bg-stone-100/60 p-3 [grid-auto-flow:dense] sm:grid-cols-2 lg:grid-cols-4">{f.rooms.map((r) => <RoomTile key={r.kind} r={r} on={room === r.kind} pick={() => setRoom(room === r.kind ? null : r.kind)} />)}</div>
       {picked && <Card className="mb-6">
         <div className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="h-section"><span aria-hidden>{picked.icon}</span> {picked.name}</h2><p className="muted">{picked.plain}</p></div><button className="btn btn-ghost btn-sm" onClick={() => setRoom(null)}>Close</button></div>
         <ul className="mt-3 list-disc space-y-1 pl-5 text-sm text-slate-700">{picked.facts.map((x, i) => <li key={i}>{x}</li>)}</ul>

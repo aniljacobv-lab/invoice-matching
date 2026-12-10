@@ -97,6 +97,8 @@ export class Store {
     return this.sample.book;
   }
   setBook(b: PatientBook) { this.state.book = b; this.state.contacted = {}; }
+  /** a fresh copy of the same practice's book, from its own software: who was already contacted is kept for the patients still in it */
+  refreshBook(b: PatientBook) { const known = new Set(b.patients.map((p) => p.id)); this.state.book = b; this.state.contacted = Object.fromEntries(Object.entries(this.state.contacted).filter(([k]) => known.has(k.slice(k.indexOf(':') + 1)))); }
   get competitors() { return this.state.competitors; }
   set competitors(c: Competitor[]) { this.state.competitors = c; }
   get demand() { return this.state.demand; }

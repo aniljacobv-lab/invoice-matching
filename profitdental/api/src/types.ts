@@ -33,6 +33,8 @@ export interface Practice {
   agents?: { stages?: Record<string, 'shadow' | 'prepare' | 'recommend' | 'delegated' | 'exceptions'>; priorities?: ('doctor-chair' | 'hygiene-chair' | 'spare-room' | 'new-patients' | 'retention' | 'reputation' | 'content' | 'team' | 'supplies')[]; note?: string; floor?: number; limit?: number };
   /** the rooms' machines and the supply shelf (lib/floor.ts); the built-in sample floor is used until this is set */
   floor?: Floor;
+  /** where the patient book last came from, when it came from the practice's own software (lib/pms.ts) */
+  pms?: { system: 'opendental' | 'dentrix' | 'ascend' | 'other'; via: 'api' | 'bridge' | 'exports'; at: string; counts: Record<string, number>; skipped: Record<string, number>; notes: string[] };
   /** true while the practice is still running on the built-in sample data */
   sample: boolean;
 }
