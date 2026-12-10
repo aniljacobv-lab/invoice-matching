@@ -21,6 +21,7 @@ import { randomUUID } from 'node:crypto';
 import type { PracticeState } from '../store.js';
 import type { Patient, Visit, PlanItem, Appointment, Piece, Competitor, DemandSignal, LocalEvent, Practice } from '../types.js';
 import type { PayResearch } from './ai.js';
+import type { Decision } from './agents.js';
 import { json } from './spanner-json.js';
 
 type Row = Record<string, unknown>;
@@ -32,7 +33,7 @@ interface Log { log(...a: unknown[]): void; error(...a: unknown[]): void }
 /* the tables interleaved in a practice: their key columns after OrgId, and which columns are FLOAT64 or INT64 */
 const TABLES: Record<string, { key: string[]; float?: string[]; int?: string[] }> = {
   PdPieces: { key: ['PieceId'] }, PdCompetitors: { key: ['CompetitorId'], float: ['Rating'], int: ['ReviewCount'] }, PdDemand: { key: ['Service'], float: ['Interest', 'TrendPct'] },
-  PdEvents: { key: ['EventId'] }, PdPayResearch: { key: ['Role'] }, PdOutreach: { key: ['OutreachKey'] },
+  PdEvents: { key: ['EventId'] }, PdPayResearch: { key: ['Role'] }, PdOutreach: { key: ['OutreachKey'] }, PdDecisions: { key: ['DecisionId'] },
   PdPatients: { key: ['PatientId'] }, PdVisits: { key: ['PatientId', 'VisitDate', 'VisitNo'], float: ['Fee'], int: ['VisitNo'] }, PdPlans: { key: ['PlanId'], float: ['Fee'] }, PdAppointments: { key: ['PatientId', 'ApptDate', 'ApptNo'], int: ['ApptNo'] },
 };
 const BOOK_TABLES = ['PdPatients', 'PdVisits', 'PdPlans', 'PdAppointments'];
@@ -58,6 +59,7 @@ export function rowsOf(s: PracticeState, withBook: boolean): Record<string, Row[
     PdEvents: s.events.map((e) => ({ EventId: e.id, Name: str(e.name), StartDate: date(e.start), EndDate: date(e.end), Status: str(e.status), Event: json(e) })),
     PdPayResearch: Object.entries(s.pay).map(([role, r]) => ({ Role: role, Research: json(r) })),
     PdOutreach: Object.entries(s.contacted).map(([k, on]) => ({ OutreachKey: k, ContactedOn: date(on) })),
+    PdDecisions: (s.decisions ?? []).map((d) => ({ DecisionId: d.id, Seat: d.seat, Action: str(d.action), What: d.what, DecidedOn: date(d.day), Decision: json(d) })),
   };
   if (withBook) {
     const b = s.book ?? { patients: [], visits: [], plans: [], appointments: [] };
@@ -130,9 +132,9 @@ export function createSpannerStore({ db, orgId, log = console, wrap = null, wher
     const head = (await q<{ Practice: unknown; Settings: unknown; HasBook: boolean; Rev: string }>('SELECT Practice, Settings, HasBook, Rev FROM PdPractices WHERE OrgId=@o'))[0];
     if (!head) { written.clear(); lastBook = undefined; myRev = null; hasRow = false; return null; }
     const col = async <T>(table: string, column: string, order: string) => (await q<Row>(`SELECT ${column} FROM ${table} WHERE OrgId=@o ORDER BY ${order}`)).map((r) => parse<T>(r[column]));
-    const [pieces, competitors, demand, events, pay, outreach] = await Promise.all([
+    const [pieces, competitors, demand, events, pay, outreach, decisions] = await Promise.all([
       col<Piece>('PdPieces', 'Piece', 'PieceId'), col<Competitor>('PdCompetitors', 'Competitor', 'CompetitorId'), col<DemandSignal>('PdDemand', 'Signal', 'Service'), col<LocalEvent>('PdEvents', 'Event', 'StartDate, EventId'),
-      col<PayResearch>('PdPayResearch', 'Research', 'Role'), q<{ OutreachKey: string; ContactedOn: unknown }>('SELECT OutreachKey, ContactedOn FROM PdOutreach WHERE OrgId=@o') ]);
+      col<PayResearch>('PdPayResearch', 'Research', 'Role'), q<{ OutreachKey: string; ContactedOn: unknown }>('SELECT OutreachKey, ContactedOn FROM PdOutreach WHERE OrgId=@o'), col<Decision>('PdDecisions', 'Decision', 'DecisionId') ]);
     let book: PracticeState['book'] = null;
     if (head.HasBook) {
       const [patients, visits, plans, appointments] = await Promise.all([col<Patient>('PdPatients', 'Patient', 'PatientId'), col<Visit>('PdVisits', 'Visit', 'PatientId, VisitDate, VisitNo'), col<PlanItem>('PdPlans', 'Plan', 'PlanId'), col<Appointment>('PdAppointments', 'Appointment', 'PatientId, ApptDate, ApptNo')]);
@@ -141,7 +143,7 @@ export function createSpannerStore({ db, orgId, log = console, wrap = null, wher
     const settings = parse<{ demandSources?: { title: string; url: string }[] } | null>(head.Settings) ?? {};
     const dateText = (v: unknown) => date(v instanceof Date ? v.toISOString() : v && typeof v === 'object' && 'value' in v ? (v as { value: unknown }).value : v) ?? '';
     const state: PracticeState = { practice: parse<Practice>(head.Practice), book, competitors: competitors.sort((a, b) => a.distanceMiles - b.distanceMiles), demand, demandSources: settings.demandSources ?? [], events,
-      pieces: pieces.sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0)), contacted: Object.fromEntries(outreach.map((o) => [o.OutreachKey, dateText(o.ContactedOn)])), pay: Object.fromEntries(pay.map((p) => [p.role, p])) };
+      pieces: pieces.sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0)), contacted: Object.fromEntries(outreach.map((o) => [o.OutreachKey, dateText(o.ContactedOn)])), pay: Object.fromEntries(pay.map((p) => [p.role, p])), decisions: decisions.sort((a, b) => a.at.localeCompare(b.at)) };
     const rows = rowsOf(state, true); written.clear(); for (const [t, r] of Object.entries(rows)) written.set(t, prints(r, t));
     lastBook = state.book; myRev = head.Rev; hasRow = true; return state;
   }

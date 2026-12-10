@@ -62,7 +62,7 @@ function Row({ name, ok, label, children }: { name: string; ok: boolean; label: 
 }
 
 function Connections({ ctx }: { ctx: Ctx }) {
-  const { ai, channels, storage, warehouse } = ctx.status; const [busy, setBusy] = useState(false); const [err, setErr] = useState('');
+  const { ai, channels, storage, warehouse, ledger, signIn, connector } = ctx.status; const [busy, setBusy] = useState(false); const [err, setErr] = useState('');
   const sync = async () => { setBusy(true); setErr(''); try { await api.syncWarehouse(); await ctx.refresh(); } catch (e) { setErr((e as Error).message); } finally { setBusy(false); } };
   return (
     <Card className="mb-6">
@@ -79,7 +79,21 @@ function Connections({ ctx }: { ctx: Ctx }) {
             {warehouse.lastError && <span className="block text-rose-700">{warehouse.lastError}</span>} <button className="ml-1 font-semibold text-brand-700 underline" disabled={busy} onClick={() => void sync()}>{busy ? 'Loading…' : 'Load it again now'}</button></>
             : <>Off. Set <code className="text-xs">PROFITDENTAL_BQ_DATASET</code> to keep a reporting copy in Google BigQuery (no patient names, phone numbers or emails go there).</>}
         </Row>
-        <Row name="AI writing & research" ok={ai.available} label={ai.available ? 'On' : 'Off'}>{ai.available ? <>On, using <code className="text-xs">{ai.model}</code>. It is given totals and counts about your practice, never a patient's name or record.</> : <>{ai.reason} Until then, drafts come from the built-in library and the research buttons are greyed out.</>}</Row>
+        <Row name="Sign-in" ok={signIn.mode === 'firebase' && !signIn.reason} label={signIn.mode === 'firebase' ? (signIn.reason ? 'Needs attention' : 'On') : signIn.mode === 'locked' ? 'Locked' : 'Off'}>
+          {signIn.mode === 'firebase' ? <>Only Google accounts on the practice's list get in, and every request is checked on the server.{signIn.reason && <span className="block text-rose-700">{signIn.reason}</span>} The list is <code className="text-xs">PROFITDENTAL_ALLOWED_EMAILS</code>.</>
+            : <>Anyone who can reach this address can open the app. That is fine on your own computer. Before it goes on the internet, set <code className="text-xs">PROFITDENTAL_AUTH=firebase</code>, <code className="text-xs">FIREBASE_PROJECT_ID</code>, <code className="text-xs">FIREBASE_WEB_API_KEY</code> and <code className="text-xs">PROFITDENTAL_ALLOWED_EMAILS</code>.</>}
+        </Row>
+        <Row name="AI writing & research" ok={ai.available} label={ai.available ? 'On' : 'Off'}>{ai.available ? <>On. The first model below answers; if it cannot, the next one does, and the app says which one answered. Every model is given totals and counts about your practice, never a patient's name or record.{ai.last && <span className="block text-slate-500">Last answer: {ai.last.name} ({ai.last.model}){ai.last.fallback && <>, after {ai.last.passed.map((x) => x.provider).join(' and ')} could not</>}.</span>}</> : <>{ai.reason} Until then, drafts come from the built-in library and the research buttons are greyed out.</>}</Row>
+        {ai.providers.map((m) => <Row key={m.key} name={`· ${m.name}`} ok={m.connected && !m.resting} label={m.connected ? (m.resting ? 'Resting' : m.order === 1 ? 'First choice' : `Choice ${m.order}`) : 'Not connected'}>
+          {m.maker}.{m.connected && m.model && <> Model <code className="text-xs">{m.model}</code>.</>} {m.note} {m.connected && !m.searches && 'Used for writing and questions; it does not do the live web research here.'}</Row>)}
+        <Row name="Agents' ledger (Centauri)" ok={ledger.connected} label={ledger.connected ? 'Connected' : ledger.configured ? 'Not reachable' : 'Not set up'}>
+          {ledger.configured ? <>Every answer you give an agent is also written to your Centauri database at <code className="text-xs">{ledger.where}</code>, with when it was decided and when it was recorded{ledger.events != null && <> ({ledger.events.toLocaleString('en-US')} facts there in all)</>}. Totals only, never a patient. Last written {when(ledger.lastWriteAt)}.{ledger.lastError && <span className="block text-rose-700">{ledger.lastError}</span>}</>
+            : <>Off. Set <code className="text-xs">CENTAURI_URL</code> and <code className="text-xs">CENTAURI_TOKEN</code> to keep the agents' record in your Centauri database as well. The record is kept here either way.</>}
+        </Row>
+        <Row name="Connector for Claude" ok={connector} label={connector ? 'On' : 'Off'}>
+          {connector ? <>Claude and other assistants can read your agents' suggestions, the plan and the record at <code className="text-xs">{window.location.origin}/mcp</code>, with the token set on the server. Read-only, totals only.</>
+            : <>Off. Set <code className="text-xs">PROFITDENTAL_MCP_TOKEN</code> to let Claude and other assistants read your agents' suggestions and the plan (read-only, totals only, never a patient).</>}
+        </Row>
         {channels.filter((c) => c.mode === 'direct').map((c) => <Row key={c.key} name={c.label} ok={c.connected} label={c.connected ? 'Posts for you' : 'Copy and paste'}>{c.note}</Row>)}
         <Row name="Other channels" ok={false} label="Copy and paste">{channels.filter((c) => c.mode === 'manual').map((c) => c.label).join(', ')}: the app writes the post for each one's length and style, you paste it in.</Row>
       </ul>

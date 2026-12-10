@@ -29,6 +29,8 @@ export interface Practice {
   schedule?: { doctorDays: number; hygieneDays: number; hoursPerDay: number };
   /** the practice's own chair time and lab-and-supply cost for a kind of work, where it differs from the starting point */
   economics?: Record<string, { minutes?: number; costPct?: number }>;
+  /** how the practice's agents work for this dentist: the stage of each seat, the priorities, the limits (lib/agents.ts) */
+  agents?: { stages?: Record<string, 'shadow' | 'prepare' | 'recommend' | 'delegated' | 'exceptions'>; priorities?: ('doctor-chair' | 'hygiene-chair' | 'spare-room' | 'new-patients' | 'retention' | 'reputation' | 'content' | 'team')[]; note?: string; floor?: number; limit?: number };
   /** true while the practice is still running on the built-in sample data */
   sample: boolean;
 }

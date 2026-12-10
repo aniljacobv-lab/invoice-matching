@@ -41,6 +41,15 @@ export default function TodayPage({ ctx }: { ctx: Ctx }) {
         {d.plan.moves[0] && <p className="mt-3 text-sm text-slate-600"><strong className="text-slate-800">First:</strong> {d.plan.moves[0].title}.</p>}
       </Card>
 
+      {d.agents.waiting > 0 && <Card className="mb-6">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0 flex-1"><div className="text-sm font-bold uppercase tracking-wide text-brand-700">🏛️ Your agents</div>
+            <p className="mt-1 text-lg font-semibold leading-snug text-slate-900">{d.agents.waiting} decision{d.agents.waiting === 1 ? '' : 's'} waiting for you, worth about {money(d.agents.worth)}.{d.agents.conflicts > 0 && ` Two agents disagree on ${d.agents.conflicts === 1 ? 'one' : d.agents.conflicts}.`}</p></div>
+          <button className="btn btn-primary btn-sm" onClick={() => ctx.go('agents')}>Decide now →</button>
+        </div>
+        <ol className="mt-3 space-y-1 text-sm text-slate-600">{d.agents.top.map((a, i) => <li key={a.id}><strong className="text-slate-800">{i + 1}. {a.title}</strong>{a.value > 0 && <> · {money(a.value)}</>}</li>)}</ol>
+      </Card>}
+
       <h2 className="h-section mb-3">Three things to do this week</h2>
       <div className="mb-6 grid gap-4 md:grid-cols-3">
         {d.moves.map((mv, i) => (

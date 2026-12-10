@@ -37,7 +37,7 @@ test('the schema has every table the store writes, and every row fits it', () =>
   assert.equal(ddlStatements(SCHEMA).length, ALL_TABLES.length);
   for (const t of ALL_TABLES) assert.ok(SCHEMA.includes(`CREATE TABLE ${t} (`), t);
   const f = fakeSpanner(SCHEMA); const book = sampleBook(new Date(TODAY + 'T00:00:00Z'), 60);
-  const rows = rowsOf({ practice: { name: 'P' } as never, book, competitors: [], demand: [], demandSources: [], events: [], pieces: [], contacted: { 'recall:p1': TODAY }, pay: {} }, true);
+  const rows = rowsOf({ practice: { name: 'P' } as never, book, competitors: [], demand: [], demandSources: [], events: [], pieces: [], decisions: [], contacted: { 'recall:p1': TODAY }, pay: {} }, true);
   assert.equal(rows.PdPatients!.length, 60); assert.ok(rows.PdVisits!.length > 60);
   assert.equal(new Set(rows.PdVisits!.map((r) => `${r.PatientId}|${r.VisitDate}|${r.VisitNo}`)).size, rows.PdVisits!.length, 'a visit key is never used twice');
   assert.ok(f.tables.has('PdVisits'));

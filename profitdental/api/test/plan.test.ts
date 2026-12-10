@@ -13,7 +13,7 @@ import { buildPlan, planBrief, economics, chairs, WORK, EXAM_MINUTES, HORIZON_WE
 import type { Practice, PatientBook, Patient } from '../src/types.js';
 
 process.env.NODE_ENV = 'test';
-for (const k of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'PROFITDENTAL_AI']) delete process.env[k];
+for (const k of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_KEY', 'OPENAI_KEY', 'OPENAI_API_KEY', 'GEMINI_KEY', 'GEMINI_API_KEY', 'GOOGLE_API_KEY', 'GROK_KEY', 'XAI_API_KEY', 'META_KEY', 'KIMI_KEY', 'MOONSHOT_API_KEY', 'GLM_KEY', 'ZAI_API_KEY', 'CENTAURI_URL', 'PROFITDENTAL_AI']) delete process.env[k];
 
 const TODAY = '2026-12-10';
 const book = sampleBook(new Date(TODAY + 'T00:00:00Z'));

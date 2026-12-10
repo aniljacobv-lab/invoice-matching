@@ -1,6 +1,11 @@
 // The AI layer. Optional: with no credentials every screen still works from the built-in engines
-// and the topic library. With credentials, Claude writes the drafts and researches the local
-// market on the live web.
+// and the topic library. With credentials, a frontier model writes the drafts and researches the
+// local market on the live web.
+//
+// Which model: every provider with a key is a rung of one ladder (lib/models.ts), the way the Centauri
+// agent of the P360 platform runs its calls. A call starts on the first rung (Claude when it has a
+// key) and walks down when that model cannot answer. An answer counts only if it is the JSON that was
+// asked for and, for research, was searched on the web. The reply says which model answered.
 //
 // Two rules hold everywhere in this file:
 //   1. No patient record is ever put in a prompt. Models see the practice profile and the
@@ -10,6 +15,7 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod';
 import { z } from 'zod/v4';
+import { createModels, ladder, PROVIDERS, providerOf, scoreReply, ModelError, type Models, type ProviderKey } from './models.js';
 import type { Practice, Piece, Competitor, DemandSignal, LocalEvent, ChannelKey, Kind } from '../types.js';
 import { CHANNELS, PILLARS, parseModelJSON, sanitize } from './content.js';
 import { SERVICES, FEATURES } from './services.js';
@@ -18,10 +24,24 @@ import type { GenerateRequest } from './templates.js';
 const MODEL = () => process.env.PROFITDENTAL_MODEL || 'claude-opus-5-5';
 const FALLBACK_BETA = 'server-side-fallback-2026-07-01';
 
-export function aiStatus(): { available: boolean; model: string; reason?: string } {
-  if (process.env.PROFITDENTAL_AI === 'off') return { available: false, model: MODEL(), reason: 'AI is switched off (PROFITDENTAL_AI=off)' };
-  if (process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN || process.env.PROFITDENTAL_AI === 'on') return { available: true, model: MODEL() };
-  return { available: false, model: MODEL(), reason: 'No Anthropic credentials found. Set ANTHROPIC_API_KEY to switch on AI writing and live research.' };
+/* the other frontier models; tests hand in their own */
+let models: Models = createModels();
+export const setModels = (m: Models | null) => { models = m ?? createModels(); answered = null; };
+/** who answered the last call, and who was passed over on the way: nothing is silent */
+export interface Answered { provider: ProviderKey; name: string; model: string; fallback: boolean; passed: { provider: string; why: string }[]; at: string }
+let answered: Answered | null = null;
+export const lastAnswered = () => answered;
+export interface ProviderStatus { key: ProviderKey; name: string; maker: string; connected: boolean; order: number | null; model: string | null; searches: boolean; resting: boolean; note: string | null }
+
+export function aiStatus(): { available: boolean; model: string; reason?: string; providers: ProviderStatus[]; last: Answered | null } {
+  const off = process.env.PROFITDENTAL_AI === 'off'; const order = off ? [] : ladder(); const picks = models.picks();
+  const providers = PROVIDERS.map((p): ProviderStatus => { const i = order.indexOf(p.key); const pick = picks[p.key];
+    return { key: p.key, name: p.name, maker: p.maker, connected: i >= 0, order: i >= 0 ? i + 1 : null, model: i < 0 ? null : p.key === 'anthropic' ? MODEL() : pick?.picked ?? null, searches: p.searches, resting: models.resting(p.key),
+      note: i < 0 ? `Set ${p.keys[0]} to connect it.` : models.resting(p.key) ? 'Out of credit or over its limit: left out for ten minutes.' : pick?.error ?? (p.key !== 'anthropic' && !pick ? 'Its newest model is chosen and tested at first use.' : null) }; });
+  if (off) return { available: false, model: MODEL(), reason: 'AI is switched off (PROFITDENTAL_AI=off)', providers, last: null };
+  if (!order.length) return { available: false, model: MODEL(), reason: 'No AI model is connected. Set ANTHROPIC_API_KEY for Claude, or any of OPENAI_KEY, GEMINI_KEY, GROK_KEY, META_KEY, KIMI_KEY, GLM_KEY, to switch on AI writing and live research.', providers, last: null };
+  const first = providers.find((p) => p.order === 1)!;
+  return { available: true, model: first.model ?? `${first.name} (newest model, chosen at first use)`, providers, last: answered };
 }
 let client: Anthropic | null = null;
 const anthropic = () => (client ??= new Anthropic());
@@ -30,6 +50,7 @@ export class AiError extends Error { constructor(message: string, readonly statu
 /** an SDK failure, said in words the screen can show */
 function explain(e: unknown): AiError {
   if (e instanceof AiError) return e;
+  if (e instanceof ModelError) return new AiError(e.message, e.outOfService ? 402 : 502);
   if (e instanceof Anthropic.AuthenticationError) return new AiError('The Anthropic API key was rejected. Check ANTHROPIC_API_KEY.', 401);
   if (e instanceof Anthropic.RateLimitError) return new AiError('The AI service is busy (rate limit). Try again in a minute.', 429);
   if (e instanceof Anthropic.APIConnectionError) return new AiError('Could not reach the AI service. Check the network.', 503);
@@ -47,8 +68,31 @@ function house(p: Practice): string {
     'Any offer carries who qualifies and an expiry. Never use em dashes.';
 }
 
-/** one structured answer from the model, validated against the schema */
+/** the rungs for a call, first choice first: connected, not resting, and able to search when research is asked */
+const rungs = (search: boolean) => ladder().filter((k) => !models.resting(k) && (!search || providerOf(k)!.searches));
+/** try each rung in turn; the first answer that can be trusted is the answer, and who was passed over is kept */
+async function walk<T>(search: boolean, one: (provider: ProviderKey) => Promise<{ value: T; model: string }>): Promise<T> {
+  const order = rungs(search); const passed: Answered['passed'] = []; let firstError: AiError | null = null;
+  if (!order.length) throw new AiError(search ? 'No connected model can search the web. Connect Claude, GPT, Gemini or Grok for live research.' : 'No AI model can answer right now. Check the keys in Settings.', 409);
+  for (const provider of order) {
+    try { const r = await one(provider); answered = { provider, name: providerOf(provider)!.name, model: r.model, fallback: passed.length > 0, passed, at: new Date().toISOString() }; return r.value; }
+    catch (e) { const err = explain(e); firstError ??= err; passed.push({ provider: providerOf(provider)!.name, why: err.message }); if (err.status === 402 || err.status === 401) models.rest(provider); }
+  }
+  throw new AiError(order.length === 1 ? firstError!.message : `${firstError!.message} The other connected models could not answer either (${passed.slice(1).map((x) => x.provider).join(', ')}).`, firstError!.status);
+}
+const jsonRules = (schema: z.ZodType) => `\n\nReply with ONE JSON object and nothing else: no prose, no code fences. It must match this JSON Schema:\n${JSON.stringify(z.toJSONSchema(schema))}`;
+
+/** one structured answer, validated against the schema, from the first model on the ladder that gives one */
 async function write<S extends z.ZodType>(schema: S, system: string, user: string): Promise<z.infer<S>> {
+  return walk(false, async (provider) => {
+    if (provider === 'anthropic') return { value: await writeClaude(schema, system, user), model: MODEL() };
+    const r = await models.text(provider, { system, prompt: user + jsonRules(schema), json: true, maxTokens: 8000 });
+    if (r.truncated) throw new AiError(`${providerOf(provider)!.name} was cut short before it finished.`);
+    const parsed = schema.safeParse(parseModelJSON(r.text)); if (!parsed.success) throw new AiError(`${providerOf(provider)!.name} did not reply in the form that was asked for.`);
+    return { value: parsed.data as z.infer<S>, model: r.model };
+  });
+}
+async function writeClaude<S extends z.ZodType>(schema: S, system: string, user: string): Promise<z.infer<S>> {
   try {
     const res = await anthropic().beta.messages.parse({
       model: MODEL(), max_tokens: 16000, system,
@@ -63,8 +107,18 @@ async function write<S extends z.ZodType>(schema: S, system: string, user: strin
 }
 
 export interface Research { data: unknown; sources: { title: string; url: string }[] }
-/** a web-researched answer: the model searches, then replies with JSON, and the pages it read come back as sources */
+/** a web-researched answer: the model searches, then replies with JSON, and the pages it read come back as sources.
+    A model that answers from memory is passed over: research that was not searched is not research. */
 async function research(system: string, user: string, maxSearches = 6): Promise<Research> {
+  return walk(true, async (provider) => {
+    if (provider === 'anthropic') return { value: await researchClaude(system, user, maxSearches), model: MODEL() };
+    const r = await models.text(provider, { system, prompt: user, search: true, maxTokens: 8000 });
+    if (!r.searched) throw new AiError(`${providerOf(provider)!.name} answered without searching the web.`);
+    const data = parseModelJSON(r.text); if (data == null) throw new AiError(`${providerOf(provider)!.name} did not reply in a form that could be read.`);
+    return { value: { data, sources: r.sources }, model: r.model };
+  });
+}
+async function researchClaude(system: string, user: string, maxSearches: number): Promise<Research> {
   try {
     const messages: Anthropic.Beta.BetaMessageParam[] = [{ role: 'user', content: user }];
     const sources = new Map<string, string>(); let text = '';
@@ -188,4 +242,31 @@ export async function aiPay(p: Practice, roleTitle: string, role: string): Promi
   const d = (r.data ?? {}) as Record<string, unknown>;
   const low = typeof d.low === 'number' ? d.low : null, high = typeof d.high === 'number' ? d.high : null;
   return { role, low, high, unit: d.unit === 'hour' ? 'hour' : 'year', basis: str(d.basis, 500), sources: r.sources, researchedAt: new Date().toISOString() };
+}
+
+/* ── asking the agents ───────────────────────────────────────────────────── */
+const Answer = z.object({ answer: z.string(), firstStep: z.string(), watchOut: z.string() });
+export type AgentAnswer = z.infer<typeof Answer>;
+const chief = (p: Practice) => `You are the Practice Chief for ${p.name}, a dental practice in ${p.city}, ${p.state}, led by ${p.doctor}. The practice's agents have prepared the figures below; you answer the dentist's question from them. ` +
+  'Use only what is given: every number you state must come from the figures, and when they do not cover the question, say so plainly and say what would be needed. You see totals, never a patient, so never name or describe one. ' +
+  'Write for a busy dentist: plain words, short sentences, no jargon, no em dashes. You prepare and the dentist decides: recommend, never announce that something will be done. ' +
+  'answer is three to six sentences. firstStep is the one thing to do first, in one sentence. watchOut is the main risk or the figure the answer leans on most, in one sentence.';
+const question = (context: string, q: string) => `THE DENTIST ASKS: ${q.replace(/\s+/g, ' ').trim().slice(0, 600)}\n\n${context}`;
+/** one answer, from the first model on the ladder */
+export async function aiAsk(p: Practice, context: string, q: string): Promise<{ answer: AgentAnswer; by: Answered | null }> { const answer = await write(Answer, chief(p), question(context, q)); return { answer, by: answered }; }
+export interface PanelVoice { provider: ProviderKey; name: string; model: string | null; ms: number; score: number; answer: AgentAnswer | null; error: string | null }
+/** the same question to every connected model at once, side by side, with the fullest answer marked (the platform's ensemble) */
+export async function aiPanel(p: Practice, context: string, q: string): Promise<{ voices: PanelVoice[]; best: ProviderKey | null }> {
+  const order = rungs(false); if (!order.length) throw new AiError('No AI model can answer right now. Check the keys in Settings.', 409);
+  const voices = await Promise.all(order.map(async (provider): Promise<PanelVoice> => {
+    const t0 = Date.now(); const name = providerOf(provider)!.name;
+    try {
+      if (provider === 'anthropic') { const answer = await writeClaude(Answer, chief(p), question(context, q)); return { provider, name, model: MODEL(), ms: Date.now() - t0, score: scoreReply(JSON.stringify(answer), ['answer', 'firstStep', 'watchOut']), answer, error: null }; }
+      const r = await models.text(provider, { system: chief(p), prompt: question(context, q) + jsonRules(Answer), json: true, maxTokens: 3000 }); const parsed = Answer.safeParse(parseModelJSON(r.text));
+      if (!parsed.success) return { provider, name, model: r.model, ms: Date.now() - t0, score: 0, answer: null, error: 'It did not reply in the form that was asked for.' };
+      return { provider, name, model: r.model, ms: Date.now() - t0, score: scoreReply(r.text, ['answer', 'firstStep', 'watchOut']), answer: parsed.data, error: null };
+    } catch (e) { return { provider, name, model: null, ms: Date.now() - t0, score: 0, answer: null, error: explain(e).message }; }
+  }));
+  const best = [...voices].filter((v) => v.answer).sort((a, b) => b.score - a.score)[0]?.provider ?? null;
+  return { voices, best };
 }

@@ -17,9 +17,13 @@ import { strategyView, strategyBrief, PILLARS, CHANNELS, KIND_LABEL, newId, norm
 import { buildPiece, checkPiece, newsletterEmailHtml, PRINT_FORMATS, type GenerateRequest } from './lib/templates.js';
 import { TOPICS } from './lib/topics.js';
 import { suggestIdeas } from './lib/ideas.js';
-import { aiStatus, aiPiece, aiIdeas, aiCompetitor, aiDemand, aiEvents, aiPay, AiError } from './lib/ai.js';
+import { aiStatus, aiPiece, aiIdeas, aiCompetitor, aiDemand, aiEvents, aiPay, aiAsk, aiPanel, AiError } from './lib/ai.js';
 import { channelStatuses, publish } from './lib/publish.js';
 import { importBook, IMPORT_COLUMNS } from './lib/importer.js';
+import { suggestions, organize, decide, settingsOf, effective, SEATS, STAGES, KPIS, ANSWERS, type Organization } from './lib/agents.js';
+import { NO_LEDGER, type Ledger } from './lib/centauri.js';
+import type { McpTool } from './lib/mcp.js';
+import type { AuthPublic } from './lib/auth.js';
 
 const todayISO = () => new Date().toISOString().slice(0, 10);
 const Channel = z.enum(CHANNELS.map((c) => c.key) as [ChannelKey, ...ChannelKey[]]);
@@ -34,9 +38,14 @@ const CompetitorIn = z.object({ name: z.string().min(1).max(120), website: z.str
 const PlanAssumptions = z.object({ schedule: z.object({ doctorDays: z.number().min(0.5).max(7), hygieneDays: z.number().min(0.5).max(7), hoursPerDay: z.number().min(1).max(14) }).optional(),
   economics: z.record(z.string(), z.object({ minutes: z.number().int().min(5).max(600), costPct: z.number().min(0).max(0.95) }).nullable()).optional() });
 
+const SeatStage = z.enum(['shadow', 'prepare', 'recommend', 'delegated', 'exceptions']);
+const AgentSettingsIn = z.object({ stages: z.partialRecord(z.enum(SEATS.filter((s) => s.key !== 'chief').map((s) => s.key) as [string, ...string[]]), SeatStage), priorities: z.array(z.enum(KPIS.map((k) => k.key) as [string, ...string[]])).max(3),
+  note: z.string().max(300), floor: z.number().int().min(50).max(95), limit: z.number().min(0).max(100000) }).partial();
+const DecideIn = z.object({ action: z.string().min(3).max(200), what: z.enum(['approved', 'adjusted', 'skipped', 'done', 'undone', 'shadow', 'used', 'unused']), reason: z.string().max(400).optional(), note: z.string().max(400).optional(), worked: z.boolean().nullable().optional() });
+
 const NO_WAREHOUSE: WarehouseStatus = { configured: false, connected: false, where: '', syncing: false, lastSyncAt: null, lastError: null, tables: [] };
 
-export async function routes(app: FastifyInstance, store: Store, mediaDir: string, { warehouse = null, mirror = async () => null }: { warehouse?: Warehouse | null; mirror?: () => Promise<WarehouseStatus | null> } = {}) {
+export async function routes(app: FastifyInstance, store: Store, mediaDir: string, { warehouse = null, mirror = async () => null, ledger = null, expose, auth = null, connector = false }: { warehouse?: Warehouse | null; mirror?: () => Promise<WarehouseStatus | null>; ledger?: Ledger | null; expose?: (v: { tools: McpTool[] }) => void; auth?: AuthPublic | null; connector?: boolean } = {}) {
   const bad = (reply: FastifyReply, message: string, code = 400) => reply.code(code).send({ error: message });
   const needAi = (reply: FastifyReply) => { const s = aiStatus(); if (!s.available) { bad(reply, s.reason || 'AI is not connected.', 409); return false; } return true; };
   const aiFail = (reply: FastifyReply, e: unknown) => bad(reply, e instanceof Error ? e.message : String(e), e instanceof AiError ? e.status : 500);
@@ -51,11 +60,17 @@ export async function routes(app: FastifyInstance, store: Store, mediaDir: strin
   /** hiring follows the appointment book, so Team & pay and the plan cannot disagree */
   const readiness = () => { const r = revenue(); const p = plan(); const check = (provider: 'hygiene' | 'doctor') => { const s = p.staffing.find((x) => x.provider === provider); return s && { verdict: s.verdict, line: s.lines[0]! }; };
     return hiringReadiness(store.practice, r.m, r.opps.find((o) => o.key === 'recall')?.patients ?? 0, { hygiene: check('hygiene'), doctor: check('doctor') }); };
+  /* the practice's agents: every engine's suggestions as one ranked list, set against the record of what the dentist decided */
+  let keptOrg: { key: string; org: Organization } | null = null;
+  const org = () => { const r = revenue(); if (keptOrg?.key !== r.key) { const v = view(); const d = demandView(r.m);
+    keptOrg = { key: r.key, org: organize(suggestions({ practice: store.practice, plan: plan(), opps: r.opps, competitors: analyseCompetitors(store.practice, store.competitors), demand: d, view: v, ideas: suggestIdeas(store.practice, store.pieces, v, d, r.opps, store.events, r.t), pieces: store.pieces, events: store.events, partners: partners(store.practice, store.competitors), today: r.t }), store.decisions, settingsOf(store.practice), r.t) }; }
+    return keptOrg.org; };
+  const agentsView = () => { const o = org(); return { ...o, stages: STAGES, kpis: KPIS, answers: ANSWERS, record: effective(store.decisions).slice(-40).reverse(), recorded: store.decisions.length, sample: store.usingSampleBook }; };
   /** everything a model may know when it writes: the month's plan, the market, and aggregate practice numbers */
   const aiContext = () => { const r = revenue(); const comp = analyseCompetitors(store.practice, store.competitors); const d = demandView(r.m);
-    return `${strategyBrief(view())}\n\nLOCAL MARKET: what sets this practice apart: ${comp.angles.join(' ') || 'not yet known'}. Services local patients want most that this practice offers: ${d.focus.map((x) => x.name).join(', ') || 'unknown'}.\n\n${aggregateForAI(r.book, store.practice, r.t)}\n\n${planBrief(plan())}\n\nTODAY: ${r.t}.`; };
+    return `${strategyBrief(view())}\n\nLOCAL MARKET: what sets this practice apart: ${comp.angles.join(' ') || 'not yet known'}. Services local patients want most that this practice offers: ${d.focus.map((x) => x.name).join(', ') || 'unknown'}.\n\n${aggregateForAI(r.book, store.practice, r.t)}\n\n${planBrief(plan())}\n\n${org().digest}\n\nTODAY: ${r.t}.`; };
 
-  app.get('/status', async () => ({ ai: aiStatus(), channels: channelStatuses(), sampleBook: store.usingSampleBook, samplePractice: store.practice.sample, storage: store.storage(), warehouse: warehouse?.status() ?? NO_WAREHOUSE }));
+  app.get('/status', async () => ({ ai: aiStatus(), channels: channelStatuses(), sampleBook: store.usingSampleBook, samplePractice: store.practice.sample, storage: store.storage(), warehouse: warehouse?.status() ?? NO_WAREHOUSE, ledger: ledger ? await ledger.status() : NO_LEDGER, signIn: { mode: auth?.mode ?? 'off', reason: auth?.reason ?? null }, connector }));
   app.get('/catalog', async () => ({ services: SERVICES, features: FEATURES, pillars: PILLARS, channels: CHANNELS, topics: TOPICS.map((t) => ({ key: t.key, title: t.title, pillar: t.pillar })), printFormats: PRINT_FORMATS, kinds: KIND_LABEL, importColumns: IMPORT_COLUMNS }));
 
   /* the practice */
@@ -79,7 +94,69 @@ export async function routes(app: FastifyInstance, store: Store, mediaDir: strin
       market: { finding: comp.findings[0] ?? null, angle: comp.angles[0] ?? null, focus: d.focus[0] ?? null, toAdd: d.toAdd[0] ?? null },
       content: { glance: v.glance, gaps: v.mix.filter((m) => m.gap > 0).map((m) => ({ name: m.name, gap: m.gap })), dueThisWeek: store.pieces.filter((p) => p.stage !== 'posted' && p.scheduledFor && p.scheduledFor >= r.t && p.scheduledFor <= until).map((p) => ({ id: p.id, title: p.title, kind: p.kind, stage: p.stage, date: p.scheduledFor })), waiting: store.pieces.filter((p) => p.stage === 'ready').length },
       events: store.events.filter((e) => e.status !== 'skip' && e.end >= r.t).slice(0, 2), hiring: readiness()[0],
+      agents: (() => { const o = org(); return { waiting: o.ask.length, todo: o.todo.length + o.handled.length, conflicts: o.conflicts.length, worth: o.worth, top: o.ask.slice(0, 3).map((a) => ({ id: a.id, seat: a.seat, title: a.title, value: a.value, reason: a.reason })) }; })(),
       plan: { headline: p.headline, moves: p.moves.slice(0, 3), chairs: p.chairs.map((c) => ({ provider: c.provider, label: c.label, pct: c.pct, open: c.open, state: c.state })) } };
+  });
+
+  /* the agents: what they ask, what is on the list, the record, and how much each one does on its own */
+  app.get('/agents', async () => agentsView());
+  app.post('/agents/decide', async (req, reply) => {
+    const b = DecideIn.safeParse(req.body); if (!b.success) return bad(reply, 'That answer could not be read.');
+    const r = decide({ ...b.data, by: (req as { user?: { email?: string } }).user?.email }, org(), store.decisions); if ('error' in r) return bad(reply, r.error, 409);
+    store.addDecision(r.decision); store.save(); void ledger?.decision(r.decision);
+    return { decision: r.decision, ...agentsView() };
+  });
+  app.put('/agents/settings', async (req, reply) => {
+    const b = AgentSettingsIn.safeParse(req.body); if (!b.success) return bad(reply, 'Those settings could not be read: ' + b.error.issues.map((i) => i.path.join('.') + ' ' + i.message).join('; '));
+    const cur = settingsOf(store.practice);
+    store.practice = { ...store.practice, agents: { ...cur, ...b.data, stages: { ...cur.stages, ...(b.data.stages ?? {}) } } as Practice['agents'] }; store.save();
+    return agentsView();
+  });
+  app.get('/agents/record', async (req) => { const q = (req.query ?? {}) as { action?: string }; const all = [...store.decisions].reverse(); return { decisions: (q.action ? all.filter((d) => d.action === q.action) : all).slice(0, 500), total: store.decisions.length }; });
+  /* the same record as Centauri holds it: when each answer was true and when it was learned, and what was believed at a date */
+  app.get('/agents/ledger', async (req, reply) => {
+    if (!ledger) return { status: NO_LEDGER, events: [] };
+    const q = (req.query ?? {}) as { action?: string; at?: string }; const status = await ledger.status(); if (!q.action) return { status, events: [] };
+    try { const subject = ledger.subjectOf('decision', q.action); return { status, subject, events: await ledger.history(subject), ...(q.at ? { asof: await ledger.asof(subject, q.at) } : {}) }; } catch (e) { return bad(reply, e instanceof Error ? e.message : String(e), 502); }
+  });
+
+  /* what an assistant on the connector may read: the same views the screens show, as text, totals only */
+  const usd = (n: number) => '$' + Math.round(n).toLocaleString('en-US');
+  const head = () => `${store.practice.name}, ${store.practice.city}, ${store.practice.state}${store.usingSampleBook ? ' · SAMPLE DATA: the built-in demonstration practice, not a real one' : ''} · as of ${todayISO()}`;
+  const none = { type: 'object', properties: {}, additionalProperties: false };
+  const lim = (v: unknown, d: number, max: number) => Math.max(1, Math.min(max, Math.round(Number(v)) || d));
+  expose?.({ tools: [
+    { name: 'practice_overview', title: 'Practice overview', description: 'Start here. The practice, its team, the headline of the Profit plan, how many decisions are waiting for the dentist and the three most important.', inputSchema: none,
+      run: () => { const o = org(), p = plan(), pr = store.practice; return [head(), `Team: ${pr.dentists} dentist(s), ${pr.hygienists} hygienist(s), ${pr.operatories} treatment rooms. Google rating ${pr.rating} from ${pr.reviewCount} reviews.`, p.headline,
+        `${o.ask.length} suggestion(s) wait for a decision (about ${usd(o.worth)} in all), ${o.todo.length + o.handled.length} on the to-do list, ${o.conflicts.length} disagreement(s) between agents.`,
+        ...o.ask.slice(0, 3).map((a, i) => `${i + 1}. ${a.title} (${SEATS.find((s) => s.key === a.seat)!.title}${a.value ? ', about ' + usd(a.value) : ''}). ${a.reason}.`)].join('\n'); } },
+    { name: 'decisions_waiting', title: 'Decisions waiting', description: 'What the agents are asking the dentist to decide, most important first, each with why, what it is worth, why it is ranked there, whether another agent disagrees and what was decided before.',
+      inputSchema: { type: 'object', properties: { limit: { type: 'integer', minimum: 1, maximum: 30 }, seat: { type: 'string', enum: SEATS.map((s) => s.key) } }, additionalProperties: false },
+      run: (a) => { const o = org(); const list = o.ask.filter((x) => !a.seat || x.seat === a.seat).slice(0, lim(a.limit, 10, 30)); return [head(), ...list.map((x, i) => [`${i + 1}. ${x.title} [${SEATS.find((s) => s.key === x.seat)!.title}]`, `   Why: ${x.why}`, `   Ranked here because: ${x.reason}. ${x.guardrailWhy}`,
+        ...x.conflicts.map((c) => `   Disagrees with: ${c.title}. ${c.note}`), ...x.precedents.map((p) => `   Before (${p.day}): ${p.said}`)].join('\n'))].join('\n') || 'Nothing is waiting.'; } },
+    { name: 'profit_plan', title: 'Profit plan', description: 'Open chair time for the next four weeks, what each kind of work earns per chair-hour, what to promote, hold and hire for.', inputSchema: none,
+      run: () => { const p = plan(); return [head(), p.headline, ...p.chairs.map((c) => `${c.label}: ${Math.round(c.pct)}% booked, ${Math.round(c.open)} of ${Math.round(c.capacity)} hours open. Waiting patients who fit are worth about ${usd(c.fitProfit)}.`),
+        'Profit per chair-hour: ' + p.economics.slice(0, 8).map((e) => `${e.name} ${usd(e.perHour)}`).join('; ') + '.', ...p.signals.filter((x) => x.signal !== 'steady').map((x) => `${x.signal === 'push' ? 'Promote' : 'Hold'} ${x.name}: ${x.why}`), ...p.staffing.map((x) => `${x.title}: ${x.headline} ${x.lines.join(' ')}`),
+        'How it is worked out: ' + p.assumptions.join(' ')].join('\n'); } },
+    { name: 'agent_seats', title: 'The agents', description: 'Each agent: what it watches, how much it does on its own, how many suggestions it has open, and how often the dentist has taken its suggestions.', inputSchema: none,
+      run: () => [head(), ...org().seats.map((s) => `${s.title} (${STAGES.find((x) => x.key === s.stage)!.name}): ${s.watches} Open: ${s.open}. ${s.learned.note}`)].join('\n') },
+    { name: 'decision_record', title: 'Decision record', description: 'What the dentist decided about past suggestions, newest first: approved, changed, not taken, done, and whether it worked.',
+      inputSchema: { type: 'object', properties: { limit: { type: 'integer', minimum: 1, maximum: 100 } }, additionalProperties: false },
+      run: (a) => { const rec = effective(store.decisions).slice(-lim(a.limit, 20, 100)).reverse(); return [head(), ...(rec.length ? rec.map((d) => `${d.day} · ${SEATS.find((s) => s.key === d.seat)?.title ?? d.seat} · ${d.title}: ${d.what}${d.what === 'done' && d.worked != null ? (d.worked ? ' (it worked)' : ' (it did not work)') : ''}${d.reason ? ' · ' + d.reason : ''}${d.note ? ' · ' + d.note : ''}`) : ['No decisions recorded yet.'])].join('\n'); } },
+    { name: 'patient_lists', title: 'Patient lists', description: 'The outreach lists as counts and expected dollars: overdue cleanings, treatment never booked, benefits about to expire and the rest. Never a name.', inputSchema: none,
+      run: () => { const r = revenue(); return [head(), `Active patients: ${r.m.activePatients}.`, ...r.opps.map((o) => `${o.title}: ${o.patients} patients, about ${usd(o.expected)} expected. ${o.assumption}`)].join('\n'); } },
+    { name: 'local_market', title: 'Local market', description: 'How the practice compares with the practices nearby, and what patients in the area are looking for.', inputSchema: none,
+      run: () => { const c = analyseCompetitors(store.practice, store.competitors), d = demandView(); return [head(), `Reviews: ranked ${c.standing.reviewRank} of ${c.standing.of} nearby by number of reviews, ${c.standing.ratingRank} by rating.`, ...c.findings.map((f) => `${f.severity}: ${f.title}. ${f.detail} Suggested: ${f.action}`),
+        'What sets it apart: ' + (c.angles.join(' ') || 'not yet known'), 'Patients nearby look for (and it offers): ' + d.focus.map((x) => `${x.name} (interest ${x.interest}, ${x.trendPct >= 0 ? '+' : ''}${x.trendPct}% in a year)`).join('; '), 'Worth looking at adding: ' + (d.toAdd.map((x) => x.name).join('; ') || 'nothing stands out'), `Demand figures: ${d.source}.`].join('\n'); } },
+    { name: 'marketing_calendar', title: 'Marketing calendar', description: 'This month of posts, videos, newsletters and print: what is planned, what waits for approval, what is published and which themes are short.', inputSchema: none,
+      run: () => { const v = view(); return [head(), `This month: ${v.glance.planned} planned, ${v.glance.inProduction} in the works, ${v.glance.published} published.`, ...v.mix.map((m) => `${m.name}: ${m.count} of ${m.target}${m.gap > 0 ? ` (${m.gap} short)` : ''}`), ...store.pieces.slice(0, 15).map((p) => `${p.stage}: ${p.title} (${KIND_LABEL[p.kind]}${p.scheduledFor ? ', ' + p.scheduledFor : ''})`)].join('\n'); } },
+  ] });
+
+  /* a question to the agents: one answer from the first connected model, or every connected model side by side */
+  app.post('/agents/ask', async (req, reply) => {
+    const b = z.object({ question: z.string().min(3).max(600), panel: z.boolean().optional() }).safeParse(req.body); if (!b.success) return bad(reply, 'Type a question first.');
+    if (!needAi(reply)) return reply;
+    try { return b.data.panel ? { question: b.data.question, ...(await aiPanel(store.practice, aiContext(), b.data.question)) } : { question: b.data.question, ...(await aiAsk(store.practice, aiContext(), b.data.question)) }; } catch (e) { return aiFail(reply, e); }
   });
 
   /* patients and revenue */

@@ -14,12 +14,19 @@ import type { StorageStatus } from '../../../api/src/store';
 import type { WarehouseStatus } from '../../../api/src/lib/warehouse';
 import type { TrendMonth } from '../../../api/src/lib/revenue';
 import type { Plan as PlanCore, ChairPlan, ItemEconomics, Signal, Staffing, Move, Schedule } from '../../../api/src/lib/plan';
+import type { Organization, Action, SeatReport, SeatKey, Stage, Kpi, What, Decision, AgentSettings } from '../../../api/src/lib/agents';
+import type { ProviderStatus, Answered, AgentAnswer, PanelVoice } from '../../../api/src/lib/ai';
+import type { LedgerStatus, LedgerEvent } from '../../../api/src/lib/centauri';
+import type { AuthPublic, User } from '../../../api/src/lib/auth';
 
 export type { Practice, Piece, Opportunity, RevenueMetrics, Competitor, LocalEvent, ChannelKey, Kind, PrintFormat, CompetitorAnalysis, DemandView, Playbook, Partner, PayBenchmark, Readiness, StrategyView, Pillar, ChannelInfo, Check, Idea, ChannelStatus, PublishResult, PayResearch, Service, StorageStatus, WarehouseStatus, TrendMonth };
 export type PieceC = Piece & { checks: Check[] };
 export type { ChairPlan, ItemEconomics, Signal, Staffing, Move, Schedule };
 export type Plan = PlanCore & { sample: boolean };
-export interface Status { ai: { available: boolean; model: string; reason?: string }; channels: ChannelStatus[]; sampleBook: boolean; samplePractice: boolean; storage: StorageStatus; warehouse: WarehouseStatus }
+export type { Action, SeatReport, SeatKey, Stage, Kpi, What, Decision, AgentSettings, ProviderStatus, Answered, AgentAnswer, PanelVoice, LedgerStatus, LedgerEvent, User };
+export type Agents = Organization & { stages: { key: Stage; name: string; plain: string }[]; kpis: { key: Kpi; name: string; plain: string }[]; answers: Record<Stage, What[]>; record: Decision[]; recorded: number; sample: boolean };
+export type Session = AuthPublic & { user: User | null };
+export interface Status { ai: { available: boolean; model: string; reason?: string; providers: ProviderStatus[]; last: Answered | null }; channels: ChannelStatus[]; sampleBook: boolean; samplePractice: boolean; storage: StorageStatus; warehouse: WarehouseStatus; ledger: LedgerStatus; signIn: { mode: 'off' | 'firebase' | 'locked'; reason: string | null }; connector: boolean }
 export interface Catalog { services: Service[]; features: { key: string; name: string; plain: string }[]; pillars: Pillar[]; channels: ChannelInfo[]; topics: { key: string; title: string; pillar: string }[]; printFormats: { key: PrintFormat; label: string; size: string; use: string }[]; kinds: Record<Kind, string>; importColumns: Record<string, string> }
 export interface Trends { source: 'bigquery' | 'app'; months: TrendMonth[]; check: { agrees: boolean; bigquery: number; app: number } | null; note: string | null }
 export interface Today {
@@ -28,17 +35,34 @@ export interface Today {
   market: { finding: CompetitorAnalysis['findings'][number] | null; angle: string | null; focus: DemandView['rows'][number] | null; toAdd: DemandView['rows'][number] | null };
   content: { glance: StrategyView['glance']; gaps: { name: string; gap: number }[]; dueThisWeek: { id: string; title: string; kind: Kind; stage: string; date: string }[]; waiting: number };
   events: LocalEvent[]; hiring: Readiness;
+  agents: { waiting: number; todo: number; conflicts: number; worth: number; top: { id: string; seat: SeatKey; title: string; value: number; reason: string }[] };
   plan: { headline: string; moves: Move[]; chairs: { provider: string; label: string; pct: number; open: number; state: 'open' | 'tight' | 'full' }[] };
 }
 
 export class ApiError extends Error { constructor(message: string, readonly status: number, readonly body: Record<string, unknown>) { super(message); } }
-async function call<T>(method: string, url: string, body?: unknown): Promise<T> {
-  const res = await fetch('/api' + url, { method, ...(body !== undefined ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}) });
+/* when sign-in is on, a request refused for an expired sign-in is renewed once and sent again; if that fails the app shows the sign-in screen */
+let renewer: (() => Promise<boolean>) | null = null; let onSignedOut: (() => void) | null = null;
+export const sessionHooks = (h: { renew: (() => Promise<boolean>) | null; signedOut: (() => void) | null }) => { renewer = h.renew; onSignedOut = h.signedOut; };
+async function call<T>(method: string, url: string, body?: unknown, again = true): Promise<T> {
+  const res = await fetch('/api' + url, { method, credentials: 'same-origin', ...(body !== undefined ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}) });
   const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+  if (res.status === 401 && data.signIn === true && url !== '/session') {
+    if (again && renewer && (await renewer().catch(() => false))) return call<T>(method, url, body, false);
+    onSignedOut?.();
+  }
   if (!res.ok) throw new ApiError(typeof data.error === 'string' ? data.error : `Something went wrong (${res.status}).`, res.status, data);
   return data as T;
 }
 export const api = {
+  session: () => call<Session>('GET', '/session'),
+  openSession: (idToken: string) => call<{ user: User }>('POST', '/session', { idToken }),
+  closeSession: () => call<{ ok: true }>('DELETE', '/session'),
+  agents: () => call<Agents>('GET', '/agents'),
+  decide: (d: { action: string; what: What; reason?: string; note?: string; worked?: boolean | null }) => call<Agents & { decision: Decision }>('POST', '/agents/decide', d),
+  agentSettings: (s: Partial<AgentSettings>) => call<Agents>('PUT', '/agents/settings', s),
+  agentLedger: (action: string) => call<{ status: LedgerStatus; subject?: string; events: LedgerEvent[] }>('GET', `/agents/ledger?action=${encodeURIComponent(action)}`),
+  ask: (question: string) => call<{ question: string; answer: AgentAnswer; by: Answered | null }>('POST', '/agents/ask', { question }),
+  askPanel: (question: string) => call<{ question: string; voices: PanelVoice[]; best: string | null }>('POST', '/agents/ask', { question, panel: true }),
   status: () => call<Status>('GET', '/status'),
   catalog: () => call<Catalog>('GET', '/catalog'),
   practice: () => call<Practice>('GET', '/practice'),

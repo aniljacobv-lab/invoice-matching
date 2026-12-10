@@ -19,12 +19,15 @@ import type { Practice, PatientBook, Competitor, DemandSignal, LocalEvent, Piece
 import { SAMPLE_PRACTICE, SAMPLE_COMPETITORS, SAMPLE_DEMAND, sampleBook, sampleEvents } from './lib/demo.js';
 import type { PayResearch } from './lib/ai.js';
 import type { SpannerStore } from './lib/spanner-store.js';
+import type { Decision } from './lib/agents.js';
 
-export interface PracticeState { practice: Practice; book: PatientBook | null; competitors: Competitor[]; demand: DemandSignal[]; demandSources: { title: string; url: string }[]; events: LocalEvent[]; pieces: Piece[]; contacted: Record<string, string>; pay: Record<string, PayResearch> }
+export interface PracticeState { practice: Practice; book: PatientBook | null; competitors: Competitor[]; demand: DemandSignal[]; demandSources: { title: string; url: string }[]; events: LocalEvent[]; pieces: Piece[]; contacted: Record<string, string>; pay: Record<string, PayResearch>;
+  /** what the dentist did with each agent's suggestions: only ever added to */
+  decisions: Decision[] }
 export interface StorageStatus { kind: 'spanner' | 'file'; configured: boolean; connected: boolean; where: string; reason: string | null; lastSavedAt: string | null; lastError: string | null }
 interface Log { log(...a: unknown[]): void; error(...a: unknown[]): void }
 const REFRESH_MS = 10_000;
-const fresh = (): PracticeState => ({ practice: { ...SAMPLE_PRACTICE }, book: null, competitors: SAMPLE_COMPETITORS.map((c) => ({ ...c })), demand: SAMPLE_DEMAND.map((d) => ({ ...d })), demandSources: [], events: sampleEvents(), pieces: [], contacted: {}, pay: {} });
+const fresh = (): PracticeState => ({ practice: { ...SAMPLE_PRACTICE }, book: null, competitors: SAMPLE_COMPETITORS.map((c) => ({ ...c })), demand: SAMPLE_DEMAND.map((d) => ({ ...d })), demandSources: [], events: sampleEvents(), pieces: [], contacted: {}, pay: {}, decisions: [] });
 
 export class Store {
   private state: PracticeState = fresh(); private sample: { day: string; book: PatientBook } | null = null;
@@ -105,5 +108,7 @@ export class Store {
   set pieces(p: Piece[]) { this.state.pieces = p; }
   get contacted() { return this.state.contacted; }
   get pay() { return this.state.pay; }
+  get decisions() { return this.state.decisions; }
+  addDecision(d: Decision) { this.state.decisions = [...this.state.decisions, d]; }
 }
 export const defaultStoreFile = () => resolve(process.env.PROFITDENTAL_DATA_DIR || resolve(process.cwd(), '.data'), 'store.json');

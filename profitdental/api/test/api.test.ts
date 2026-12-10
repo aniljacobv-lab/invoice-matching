@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 
 process.env.NODE_ENV = 'test';
-for (const k of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'PROFITDENTAL_AI', 'META_PAGE_ID', 'META_PAGE_TOKEN', 'META_IG_USER_ID']) delete process.env[k];
+for (const k of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_KEY', 'OPENAI_KEY', 'OPENAI_API_KEY', 'GEMINI_KEY', 'GEMINI_API_KEY', 'GOOGLE_API_KEY', 'GROK_KEY', 'XAI_API_KEY', 'META_KEY', 'KIMI_KEY', 'MOONSHOT_API_KEY', 'GLM_KEY', 'ZAI_API_KEY', 'CENTAURI_URL', 'PROFITDENTAL_AI', 'META_PAGE_ID', 'META_PAGE_TOKEN', 'META_IG_USER_ID']) delete process.env[k];
 const dir = mkdtempSync(join(tmpdir(), 'profitdental-'));
 let app: FastifyInstance;
 const call = async (method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, payload?: unknown) => { const r = await app.inject({ method, url: '/api' + url, ...(payload !== undefined ? { payload: payload as object } : {}) }); return { status: r.statusCode, body: r.headers['content-type']?.toString().includes('json') ? r.json() : r.body }; };

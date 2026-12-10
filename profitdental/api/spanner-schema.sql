@@ -87,6 +87,18 @@ CREATE TABLE PdOutreach (
 ) PRIMARY KEY (OrgId, OutreachKey),
   INTERLEAVE IN PARENT PdPractices ON DELETE CASCADE;
 
+-- the record of the practice's agents: what the dentist did with each suggestion. Rows are only ever added.
+CREATE TABLE PdDecisions (
+  OrgId        STRING(64)   NOT NULL,
+  DecisionId   STRING(64)   NOT NULL,
+  Seat         STRING(32)   NOT NULL,   -- which agent suggested it
+  Action       STRING(200),             -- the suggestion it answers
+  What         STRING(16)   NOT NULL,   -- approved, adjusted, skipped, done, undone, shadow, used, unused
+  DecidedOn    DATE,
+  Decision     JSON         NOT NULL,
+) PRIMARY KEY (OrgId, DecisionId),
+  INTERLEAVE IN PARENT PdPractices ON DELETE CASCADE;
+
 CREATE TABLE PdMedia (
   OrgId        STRING(64)   NOT NULL,
   Name         STRING(128)  NOT NULL,   -- the file name under /media/
