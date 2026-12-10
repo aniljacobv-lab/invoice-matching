@@ -23,10 +23,11 @@ import type { CompetitorAnalysis, DemandView } from './market.js';
 import type { StrategyView } from './content.js';
 import type { Idea } from './ideas.js';
 import type { Partner } from './grow.js';
+import type { FloorView } from './floor.js';
 import { TOPICS } from './topics.js';
 
-export type SeatKey = 'chief' | 'schedule' | 'patients' | 'marketing' | 'market' | 'demand' | 'growth' | 'team';
-export type Kpi = 'doctor-chair' | 'hygiene-chair' | 'spare-room' | 'new-patients' | 'retention' | 'reputation' | 'content' | 'team';
+export type SeatKey = 'chief' | 'schedule' | 'patients' | 'marketing' | 'market' | 'demand' | 'growth' | 'team' | 'supplies';
+export type Kpi = 'doctor-chair' | 'hygiene-chair' | 'spare-room' | 'new-patients' | 'retention' | 'reputation' | 'content' | 'team' | 'supplies';
 export type Stage = 'shadow' | 'prepare' | 'recommend' | 'delegated' | 'exceptions';
 export type What = 'approved' | 'adjusted' | 'skipped' | 'done' | 'undone' | 'shadow' | 'used' | 'unused';
 
@@ -40,6 +41,7 @@ export const SEATS: Seat[] = [
   { key: 'demand', title: 'Demand agent', noun: 'Demand', icon: '📈', watches: 'What patients nearby are looking for, and which of it you offer.', page: 'demand' },
   { key: 'growth', title: 'Community agent', noun: 'Community', icon: '🌱', watches: 'Local events and the neighbours worth teaming up with.', page: 'grow' },
   { key: 'team', title: 'Team agent', noun: 'Team', icon: '🧑‍⚕️', watches: 'Whether the chairs need more hands, and what the roles pay locally.', page: 'team' },
+  { key: 'supplies', title: 'Supply agent', noun: 'Supplies', icon: '📦', watches: 'The shelf, the suppliers and the machines: what will run out, when to order, and what is due a service.', page: 'floor' },
 ];
 export const seatOf = (k: string) => SEATS.find((s) => s.key === k) ?? null;
 
@@ -52,6 +54,7 @@ export const KPIS: { key: Kpi; name: string; plain: string }[] = [
   { key: 'reputation', name: 'Reviews and reputation', plain: 'How you look next to the practices nearby.' },
   { key: 'content', name: 'Steady marketing', plain: 'Something useful going out every week.' },
   { key: 'team', name: 'The right team', plain: 'Hiring when the chairs say so, at fair local pay.' },
+  { key: 'supplies', name: 'Never run out', plain: 'Supplies on the shelf and machines in service, so no visit is put off.' },
 ];
 export const STAGES: { key: Stage; name: string; plain: string }[] = [
   { key: 'shadow', name: 'Shadow', plain: 'The agent only notes what it would have suggested. You say what you did.' },
@@ -74,14 +77,16 @@ export interface Conflict { a: string; b: string; kpi: Kpi; note: string }
 export interface Action {
   id: string; seat: SeatKey; title: string; why: string; value: number; days: number; confidence: number; kpi: Kpi; services: string[];
   direction: 'more' | 'less' | null; routine: boolean; person: boolean; link: string;
+  /** what it costs to do, where that is not what it is worth: an order is checked against the dollar limit by its cost */
+  cost?: number;
   /* filled when the practice's actions are set against each other */
   priority: number; reason: string; stage: Stage; guardrail: 'within' | 'person'; guardrailWhy: string; aligned: boolean;
   conflicts: { with: string; seat: SeatKey; title: string; note: string }[]; precedents: Precedent[];
   status: 'ask' | 'handled' | 'todo'; since?: ISODate;
 }
-type Draft = Pick<Action, 'id' | 'seat' | 'title' | 'why' | 'value' | 'days' | 'confidence' | 'kpi' | 'services' | 'direction' | 'routine' | 'person' | 'link'>;
+type Draft = Pick<Action, 'id' | 'seat' | 'title' | 'why' | 'value' | 'days' | 'confidence' | 'kpi' | 'services' | 'direction' | 'routine' | 'person' | 'link' | 'cost'>;
 
-export interface Inputs { practice: Practice; plan: Plan; opps: Opportunity[]; competitors: CompetitorAnalysis; demand: DemandView; view: StrategyView; ideas: Idea[]; pieces: Piece[]; events: LocalEvent[]; partners: Partner[]; today: ISODate }
+export interface Inputs { practice: Practice; plan: Plan; opps: Opportunity[]; competitors: CompetitorAnalysis; demand: DemandView; view: StrategyView; ideas: Idea[]; pieces: Piece[]; events: LocalEvent[]; partners: Partner[]; today: ISODate; floor?: FloorView }
 
 const money = (n: number) => '$' + Math.round(n).toLocaleString('en-US');
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
@@ -166,6 +171,23 @@ export function suggestions(i: Inputs): Draft[] {
   /* Team: hiring follows the appointment book */
   for (const s of plan.staffing.filter((x) => x.verdict !== 'fill first')) out.push({ id: `team:${s.verdict}:${s.provider}`, seat: 'team', kpi: 'team', services: [], direction: null, routine: false, person: true, link: 'team', title: s.headline.replace(/\.$/, ''),
     value: s.monthlyProfit ?? 0, days: s.verdict === 'add' ? 30 : 60, confidence: s.verdict === 'add' ? planConfidence - 5 : 50, why: s.lines.join(' ') });
+
+  /* Supplies: one order per supplier, so the dentist approves a delivery and not a line; and the machines that need a hand */
+  if (i.floor) {
+    const sure = i.floor.sample ? 62 : 82;   // until the shelf is the practice's own count, an order is a suggestion to check
+    for (const s of i.floor.supply.suppliers) {
+      const lines = i.floor.supply.lines.filter((l) => l.supplier === s.name); const now = lines.filter((l) => l.state === 'out' || l.state === 'now');
+      const soon = lines.filter((l) => l.state === 'soon'); const base = { seat: 'supplies' as const, kpi: 'supplies' as const, services: [], direction: null, routine: true, person: false, link: 'floor/supplies' };
+      if (now.length) { const both = [...now, ...soon]; const cost = both.reduce((t, l) => t + l.orderCost, 0);
+        out.push({ ...base, id: `supplies:order:${slug(s.name)}`, title: `Order ${plural(both.length, 'item')} from ${s.name} today (about ${money(cost)})`, value: now.reduce((t, l) => t + l.atRisk, 0), cost, days: 1, confidence: sure,
+          why: `${now.map((l) => `${l.name}: ${l.why}`).join(' ')}${soon.length ? ` Add to the same order, since they are due within two weeks: ${soon.map((l) => l.name).join(', ')}.` : ''} A delivery takes about ${plural(s.leadDays, 'day')}.` }); }
+      else if (soon.length) { const by = soon.map((l) => l.orderBy!).sort()[0]!; const cost = soon.reduce((t, l) => t + l.orderCost, 0);
+        out.push({ ...base, id: `supplies:order:${slug(s.name)}`, title: `Order ${plural(soon.length, 'item')} from ${s.name} by ${by} (about ${money(cost)})`, value: 0, cost, days: Math.max(1, daysBetween(today, by)), confidence: sure - 4,
+          why: `${soon.map((l) => `${l.name} (${l.orderPacks} pack${l.orderPacks === 1 ? '' : 's'})`).join(', ')}. Ordered by then, each arrives before its shelf drops under the minimum.` }); }
+    }
+    for (const m of i.floor.machines.filter((x) => x.state !== 'ok')) out.push({ id: `supplies:${m.state === 'down' ? 'fix' : 'service'}:${m.id}`, seat: 'supplies', kpi: 'supplies', services: [], direction: null, routine: m.state !== 'down', person: false, link: 'floor/machines',
+      title: m.state === 'down' ? `Get the ${m.name.toLowerCase()} working again` : `Book the service for the ${m.name.toLowerCase()}`, value: m.state === 'down' ? Math.round(m.production4 / 4) : 0, days: m.state === 'due' && m.nextService ? Math.max(1, daysBetween(today, m.nextService)) : 1, confidence: i.floor.sample ? 62 : 85, why: m.why });
+  }
   return out;
 }
 function chairOfService(plan: Plan, service: string): Kpi | null { const e = plan.economics.find((x) => x.service === service); return e ? CHAIR[e.provider] : null; }
@@ -216,7 +238,7 @@ export function organize(drafts: Draft[], log: Decision[], settings: AgentSettin
     const aligned = settings.priorities.includes(d.kpi);
     /* the guardrail: what may go on the list without asking */
     const blocks = [d.person && 'this kind of decision is always yours', mine.length > 0 && 'another agent disagrees', failedBefore && 'the same step did not work last time', declined && 'you have declined most of this agent’s suggestions',
-      d.confidence < settings.floor && `its confidence (${d.confidence}) is under your floor of ${settings.floor}`, stage === 'exceptions' ? d.value > settings.limit && `it is worth more than your ${money(settings.limit)} limit` : !d.routine && 'it is not a routine, reversible step'].filter(Boolean) as string[];
+      d.confidence < settings.floor && `its confidence (${d.confidence}) is under your floor of ${settings.floor}`, stage === 'exceptions' ? (d.cost ?? d.value) > settings.limit && `it is worth more than your ${money(settings.limit)} limit` : !d.routine && 'it is not a routine, reversible step'].filter(Boolean) as string[];
     const guardrail: Action['guardrail'] = blocks.length ? 'person' : 'within';
     const urgency = 1 / (1 + d.days / 7), worth = Math.min(1, Math.log10(1 + Math.max(0, d.value)) / 5), base = 100 * (0.4 * worth + 0.3 * urgency + 0.3 * (d.confidence / 100));
     const priority = Math.round(base * (l.rate === null ? 1 : 0.6 + 0.8 * l.rate) * (aligned ? 1.25 : 1) * (declined ? 0.5 : 1));

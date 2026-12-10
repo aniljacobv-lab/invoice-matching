@@ -75,6 +75,12 @@ export function sampleBook(today = new Date(), count = 1400): PatientBook {
   for (const v of visits) if (v.codes.some((c) => c.code === 'D1110' || c.code === 'D1120' || c.code === 'D4910')) { const l = lastClean.get(v.patientId); if (!l || v.date > l) lastClean.set(v.patientId, v.date); }
   for (const p of patients) { const l = lastClean.get(p.id); if (!l || booked.has(p.id)) continue; const since = Math.round((today.getTime() - Date.parse(l + 'T00:00:00Z')) / 864e5);
     if (since >= 120 && since <= 210 && r2() < 0.85) appointments.push({ patientId: p.id, date: daysAgo(today, -(1 + Math.floor(r2() * 27))), type: 'hygiene' }); }
+  // a steady run of fillings, week in and week out, so the dentist's chair has a history to forecast from. Its own generator
+  // again, and only for patients seen in the last five months, so nobody's place on a follow-up list moves
+  const r3 = rng(9113); const recent = patients.filter((p) => p.dob <= `${year - 18}-12-31` && (() => { const l = lastClean.get(p.id); return !!l && today.getTime() - Date.parse(l + 'T00:00:00Z') <= 150 * 864e5; })());
+  if (recent.length) for (let wk = 0; wk < 104; wk++) { const n = 7 + Math.floor(r3() * 5); for (let i = 0; i < n; i++) visits.push({ patientId: recent[Math.floor(r3() * recent.length)]!.id, date: daysAgo(today, wk * 7 + 1 + Math.floor(r3() * 6)), codes: [{ code: 'D2391', fee: FEES.D2391! }] });
+    /* the crowns of the last few months: in the book above a crown is always dated before the patient's last cleaning, which leaves the newest weeks bare */
+    if (wk < 20) for (let i = 0; i < 2; i++) visits.push({ patientId: recent[Math.floor(r3() * recent.length)]!.id, date: daysAgo(today, wk * 7 + 1 + Math.floor(r3() * 6)), codes: [{ code: 'D2740', fee: FEES.D2740! }] }); }
   return { patients, visits, plans, appointments };
 }
 

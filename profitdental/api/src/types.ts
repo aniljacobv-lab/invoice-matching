@@ -30,10 +30,39 @@ export interface Practice {
   /** the practice's own chair time and lab-and-supply cost for a kind of work, where it differs from the starting point */
   economics?: Record<string, { minutes?: number; costPct?: number }>;
   /** how the practice's agents work for this dentist: the stage of each seat, the priorities, the limits (lib/agents.ts) */
-  agents?: { stages?: Record<string, 'shadow' | 'prepare' | 'recommend' | 'delegated' | 'exceptions'>; priorities?: ('doctor-chair' | 'hygiene-chair' | 'spare-room' | 'new-patients' | 'retention' | 'reputation' | 'content' | 'team')[]; note?: string; floor?: number; limit?: number };
+  agents?: { stages?: Record<string, 'shadow' | 'prepare' | 'recommend' | 'delegated' | 'exceptions'>; priorities?: ('doctor-chair' | 'hygiene-chair' | 'spare-room' | 'new-patients' | 'retention' | 'reputation' | 'content' | 'team' | 'supplies')[]; note?: string; floor?: number; limit?: number };
+  /** the rooms' machines and the supply shelf (lib/floor.ts); the built-in sample floor is used until this is set */
+  floor?: Floor;
   /** true while the practice is still running on the built-in sample data */
   sample: boolean;
 }
+
+/* ── the floor: machines and supplies ─────────────────────────────────────── */
+export type RoomKind = 'front' | 'doctor' | 'hygiene' | 'spare' | 'imaging' | 'lab' | 'steri';
+export interface Machine {
+  id: string; name: string; room: RoomKind;
+  /** the kinds of work that need it (keys of WORK in lib/plan.ts), or 'all' */
+  uses: string[];
+  /** months between services; 0 for none */
+  serviceEveryMonths: number; lastService?: ISODate; status: 'working' | 'down'; note?: string;
+}
+export interface SupplyItem {
+  id: string; name: string; where: RoomKind; unit: string;
+  onHand: number;
+  /** the least the shelf should hold */
+  par: number;
+  packSize: number; packCost: number; supplier: string;
+  /** days from ordering to arriving */
+  leadDays: number;
+  /** units used on every visit, whatever the work (gloves, masks) */
+  perVisit: number;
+  /** units used each time a kind of work is done (keys of WORK in lib/plan.ts) */
+  uses: Record<string, number>;
+  /** made for each patient by a lab: nothing is kept on the shelf */
+  madeToOrder?: boolean;
+  onOrder?: { qty: number; due: ISODate; orderedOn: ISODate };
+}
+export interface Floor { machines: Machine[]; supplies: SupplyItem[]; sample?: boolean }
 
 /* ── patients and their history (never sent to an AI model) ───────────────── */
 export interface Patient {

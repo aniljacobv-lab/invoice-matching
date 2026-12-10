@@ -42,7 +42,7 @@ after(async () => { await app.close(); rmSync(dir, { recursive: true, force: tru
 /* ── the agents ─────────────────────────────────────────────────────────── */
 test('every seat reports, and what the agents ask is one list, most important first, with a reason for its place', async () => {
   const { status, body } = await call('GET', '/agents');
-  assert.equal(status, 200); assert.equal(body.seats.length, 8); assert.equal(body.sample, true);
+  assert.equal(status, 200); assert.equal(body.seats.length, 9); assert.equal(body.sample, true);
   assert.ok(body.ask.length >= 8, 'the sample practice gives the agents something to ask'); assert.ok(body.worth > 0);
   for (let i = 1; i < body.ask.length; i++) assert.ok(body.ask[i - 1].priority >= body.ask[i].priority, 'ranked');
   for (const a of body.ask) { assert.ok(a.title && a.why && a.reason && a.guardrailWhy, a.id); assert.ok(body.seats.some((s: { key: string }) => s.key === a.seat)); assert.equal(a.status, 'ask'); }
@@ -134,7 +134,7 @@ test('the connector speaks MCP, is closed without its token, and offers only rea
   assert.equal(init.status, 200); assert.equal(init.body.result.protocolVersion, '2025-06-18'); assert.equal(init.body.result.serverInfo.name, 'profitdental'); assert.match(init.body.result.instructions, /read-only/);
   assert.equal((await mcp({ jsonrpc: '2.0', method: 'notifications/initialized' })).status, 202);
   const byPath = await mcp({ jsonrpc: '2.0', id: 2, method: 'tools/list' }, {}, '/mcp/test-connector-token'); assert.equal(byPath.status, 200, 'the token may ride in the address, as Centauri allows');
-  const tools = byPath.body.result.tools; assert.equal(tools.length, 8);
+  const tools = byPath.body.result.tools; assert.equal(tools.length, 9);
   for (const t of tools) { assert.equal(t.annotations.readOnlyHint, true); assert.equal(t.inputSchema.type, 'object'); assert.ok(t.description.length > 30); }
   assert.equal((await mcp({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'delete_everything' } })).body.error.code, -32602);
   assert.equal((await mcp({ jsonrpc: '2.0', id: 4, method: 'resources/list' })).body.error.code, -32601);

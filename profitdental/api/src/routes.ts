@@ -5,7 +5,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod/v4';
 import type { Store } from './store.js';
-import type { Piece, Competitor, LocalEvent, ChannelKey, Practice } from './types.js';
+import type { Piece, Competitor, LocalEvent, ChannelKey, Practice, Floor, Machine, SupplyItem } from './types.js';
 import { SERVICES, FEATURES } from './lib/services.js';
 import { metrics, opportunities, aggregateForAI, trends } from './lib/revenue.js';
 import type { Warehouse, WarehouseStatus } from './lib/warehouse.js';
@@ -22,6 +22,7 @@ import { channelStatuses, publish } from './lib/publish.js';
 import { importBook, IMPORT_COLUMNS } from './lib/importer.js';
 import { suggestions, organize, decide, settingsOf, effective, SEATS, STAGES, KPIS, ANSWERS, type Organization } from './lib/agents.js';
 import { NO_LEDGER, type Ledger } from './lib/centauri.js';
+import { floorView, floorBrief, floorOf, ROOM_KINDS, type FloorView } from './lib/floor.js';
 import type { McpTool } from './lib/mcp.js';
 import type { AuthPublic } from './lib/auth.js';
 
@@ -43,6 +44,12 @@ const AgentSettingsIn = z.object({ stages: z.partialRecord(z.enum(SEATS.filter((
   note: z.string().max(300), floor: z.number().int().min(50).max(95), limit: z.number().min(0).max(100000) }).partial();
 const DecideIn = z.object({ action: z.string().min(3).max(200), what: z.enum(['approved', 'adjusted', 'skipped', 'done', 'undone', 'shadow', 'used', 'unused']), reason: z.string().max(400).optional(), note: z.string().max(400).optional(), worked: z.boolean().nullable().optional() });
 
+const Room = z.enum(ROOM_KINDS.map((r) => r.key) as [Machine['room'], ...Machine['room'][]]); const Day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+const WorkKeys = z.array(z.string().max(40)).max(20);
+const SupplyIn = z.object({ name: z.string().min(1).max(80), where: Room, unit: z.string().min(1).max(30), onHand: z.number().min(0).max(1e6), par: z.number().min(0).max(1e6), packSize: z.number().min(1).max(1e5), packCost: z.number().min(0).max(1e6),
+  supplier: z.string().min(1).max(80), leadDays: z.number().int().min(0).max(120), perVisit: z.number().min(0).max(100), uses: z.record(z.string().max(40), z.number().min(0).max(100)), madeToOrder: z.boolean() });
+const MachineIn = z.object({ name: z.string().min(1).max(80), room: Room, uses: WorkKeys, serviceEveryMonths: z.number().int().min(0).max(120), lastService: Day, status: z.enum(['working', 'down']), note: z.string().max(300) });
+
 const NO_WAREHOUSE: WarehouseStatus = { configured: false, connected: false, where: '', syncing: false, lastSyncAt: null, lastError: null, tables: [] };
 
 export async function routes(app: FastifyInstance, store: Store, mediaDir: string, { warehouse = null, mirror = async () => null, ledger = null, expose, auth = null, connector = false }: { warehouse?: Warehouse | null; mirror?: () => Promise<WarehouseStatus | null>; ledger?: Ledger | null; expose?: (v: { tools: McpTool[] }) => void; auth?: AuthPublic | null; connector?: boolean } = {}) {
@@ -63,12 +70,15 @@ export async function routes(app: FastifyInstance, store: Store, mediaDir: strin
   /* the practice's agents: every engine's suggestions as one ranked list, set against the record of what the dentist decided */
   let keptOrg: { key: string; org: Organization } | null = null;
   const org = () => { const r = revenue(); if (keptOrg?.key !== r.key) { const v = view(); const d = demandView(r.m);
-    keptOrg = { key: r.key, org: organize(suggestions({ practice: store.practice, plan: plan(), opps: r.opps, competitors: analyseCompetitors(store.practice, store.competitors), demand: d, view: v, ideas: suggestIdeas(store.practice, store.pieces, v, d, r.opps, store.events, r.t), pieces: store.pieces, events: store.events, partners: partners(store.practice, store.competitors), today: r.t }), store.decisions, settingsOf(store.practice), r.t) }; }
+    keptOrg = { key: r.key, org: organize(suggestions({ practice: store.practice, plan: plan(), opps: r.opps, competitors: analyseCompetitors(store.practice, store.competitors), demand: d, view: v, ideas: suggestIdeas(store.practice, store.pieces, v, d, r.opps, store.events, r.t), pieces: store.pieces, events: store.events, partners: partners(store.practice, store.competitors), today: r.t, floor: floor() }), store.decisions, settingsOf(store.practice), r.t) }; }
     return keptOrg.org; };
+  /* the practice map: rooms, machines and the shelf set against twelve weeks of expected work */
+  let keptFloor: { key: string; floor: FloorView } | null = null;
+  const floor = () => { const r = revenue(); if (keptFloor?.key !== r.key) { const p = plan(); keptFloor = { key: r.key, floor: floorView(store.practice, r.book, r.t, p.economics, p.chairs, { toCall: r.opps.reduce((s, o) => s + o.patients, 0), newPatientWaitDays: store.practice.nextNewPatientSlotDays }) }; } return keptFloor.floor; };
   const agentsView = () => { const o = org(); return { ...o, stages: STAGES, kpis: KPIS, answers: ANSWERS, record: effective(store.decisions).slice(-40).reverse(), recorded: store.decisions.length, sample: store.usingSampleBook }; };
   /** everything a model may know when it writes: the month's plan, the market, and aggregate practice numbers */
   const aiContext = () => { const r = revenue(); const comp = analyseCompetitors(store.practice, store.competitors); const d = demandView(r.m);
-    return `${strategyBrief(view())}\n\nLOCAL MARKET: what sets this practice apart: ${comp.angles.join(' ') || 'not yet known'}. Services local patients want most that this practice offers: ${d.focus.map((x) => x.name).join(', ') || 'unknown'}.\n\n${aggregateForAI(r.book, store.practice, r.t)}\n\n${planBrief(plan())}\n\n${org().digest}\n\nTODAY: ${r.t}.`; };
+    return `${strategyBrief(view())}\n\nLOCAL MARKET: what sets this practice apart: ${comp.angles.join(' ') || 'not yet known'}. Services local patients want most that this practice offers: ${d.focus.map((x) => x.name).join(', ') || 'unknown'}.\n\n${aggregateForAI(r.book, store.practice, r.t)}\n\n${planBrief(plan())}\n\n${floorBrief(floor())}\n\n${org().digest}\n\nTODAY: ${r.t}.`; };
 
   app.get('/status', async () => ({ ai: aiStatus(), channels: channelStatuses(), sampleBook: store.usingSampleBook, samplePractice: store.practice.sample, storage: store.storage(), warehouse: warehouse?.status() ?? NO_WAREHOUSE, ledger: ledger ? await ledger.status() : NO_LEDGER, signIn: { mode: auth?.mode ?? 'off', reason: auth?.reason ?? null }, connector }));
   app.get('/catalog', async () => ({ services: SERVICES, features: FEATURES, pillars: PILLARS, channels: CHANNELS, topics: TOPICS.map((t) => ({ key: t.key, title: t.title, pillar: t.pillar })), printFormats: PRINT_FORMATS, kinds: KIND_LABEL, importColumns: IMPORT_COLUMNS }));
@@ -95,8 +105,53 @@ export async function routes(app: FastifyInstance, store: Store, mediaDir: strin
       content: { glance: v.glance, gaps: v.mix.filter((m) => m.gap > 0).map((m) => ({ name: m.name, gap: m.gap })), dueThisWeek: store.pieces.filter((p) => p.stage !== 'posted' && p.scheduledFor && p.scheduledFor >= r.t && p.scheduledFor <= until).map((p) => ({ id: p.id, title: p.title, kind: p.kind, stage: p.stage, date: p.scheduledFor })), waiting: store.pieces.filter((p) => p.stage === 'ready').length },
       events: store.events.filter((e) => e.status !== 'skip' && e.end >= r.t).slice(0, 2), hiring: readiness()[0],
       agents: (() => { const o = org(); return { waiting: o.ask.length, todo: o.todo.length + o.handled.length, conflicts: o.conflicts.length, worth: o.worth, top: o.ask.slice(0, 3).map((a) => ({ id: a.id, seat: a.seat, title: a.title, value: a.value, reason: a.reason })) }; })(),
+      floor: (() => { const f = floor(); return { headline: f.headline, orderNow: f.supply.lines.filter((l) => l.state === 'out' || l.state === 'now').length, orderNowCost: f.supply.orderNowCost, machines: f.machines.filter((m) => m.state !== 'ok').length, sample: f.sample }; })(),
       plan: { headline: p.headline, moves: p.moves.slice(0, 3), chairs: p.chairs.map((c) => ({ provider: c.provider, label: c.label, pct: c.pct, open: c.open, state: c.state })) } };
   });
+
+  /* the practice map. The first change turns the sample shelf into the practice's own. */
+  const floorOut = () => ({ ...floor(), sampleBook: store.usingSampleBook, roomKinds: ROOM_KINDS, work: WORK.map((w) => ({ key: w.key, name: w.name })) });
+  const ownFloor = (): Floor => { const f = floorOf(store.practice, todayISO()); return { machines: f.machines.map((m) => ({ ...m })), supplies: f.supplies.map((s) => ({ ...s })) }; };
+  const keepFloor = (f: Floor) => { store.practice = { ...store.practice, floor: { machines: f.machines, supplies: f.supplies } }; store.save(); return floorOut(); };
+  const cleanUses = (u: Record<string, number>) => Object.fromEntries(Object.entries(u).filter(([k, n]) => n > 0 && WORK.some((w) => w.key === k)));
+  const addDays = (d: string, n: number) => new Date(Date.parse(d + 'T00:00:00Z') + n * 864e5).toISOString().slice(0, 10);
+  app.get('/floor', async () => floorOut());
+  app.post('/floor/clear', async () => keepFloor({ machines: [], supplies: [] }));
+  app.post('/floor/supplies', async (req, reply) => {
+    const b = SupplyIn.partial({ perVisit: true, uses: true, madeToOrder: true, par: true, leadDays: true }).safeParse(req.body); if (!b.success) return bad(reply, 'A supply needs a name, where it is kept, a unit, how many are on the shelf, the pack size and cost, and a supplier.');
+    const f = ownFloor(); f.supplies.push({ id: newId('s'), par: 0, leadDays: 5, perVisit: 0, ...b.data, uses: cleanUses(b.data.uses ?? {}) }); return keepFloor(f);
+  });
+  app.put<{ Params: { id: string } }>('/floor/supplies/:id', async (req, reply) => {
+    const b = SupplyIn.partial().safeParse(req.body); const f = ownFloor(); const s = f.supplies.find((x) => x.id === req.params.id); if (!s) return bad(reply, 'Supply not found.', 404); if (!b.success) return bad(reply, 'Check the numbers: none can be below zero, and a pack holds at least one.');
+    Object.assign(s, b.data, b.data.uses ? { uses: cleanUses(b.data.uses) } : {}); return keepFloor(f);
+  });
+  app.delete<{ Params: { id: string } }>('/floor/supplies/:id', async (req) => { const f = ownFloor(); f.supplies = f.supplies.filter((s) => s.id !== req.params.id); return keepFloor(f); });
+  /* ordered: the delivery is expected after the supplier's usual days, and the forecast counts it from then */
+  const order = (s: SupplyItem, packs: number, t: string) => { s.onOrder = { qty: Math.round(packs * s.packSize + (s.onOrder?.qty ?? 0)), due: addDays(t, s.leadDays), orderedOn: t }; };
+  app.post<{ Params: { id: string } }>('/floor/supplies/:id/ordered', async (req, reply) => {
+    const b = z.object({ packs: z.number().int().min(1).max(10000) }).safeParse(req.body); const f = ownFloor(); const s = f.supplies.find((x) => x.id === req.params.id); if (!s) return bad(reply, 'Supply not found.', 404); if (!b.success) return bad(reply, 'Say how many packs were ordered.');
+    order(s, b.data.packs, todayISO()); return keepFloor(f);
+  });
+  app.post<{ Params: { id: string } }>('/floor/supplies/:id/received', async (req, reply) => {
+    const b = z.object({ qty: z.number().min(0).max(1e6).optional() }).safeParse(req.body ?? {}); const f = ownFloor(); const s = f.supplies.find((x) => x.id === req.params.id); if (!s) return bad(reply, 'Supply not found.', 404); if (!b.success) return bad(reply, 'Say how many arrived.');
+    const got = b.data.qty ?? s.onOrder?.qty; if (got === undefined) return bad(reply, 'Nothing is on order for this. Say how many arrived.'); s.onHand = Math.round((s.onHand + got) * 100) / 100; delete s.onOrder; return keepFloor(f);
+  });
+  /** one supplier's whole order as the map suggests it: everything due today, and what falls due within two weeks */
+  app.post('/floor/suppliers/ordered', async (req, reply) => {
+    const b = z.object({ supplier: z.string().min(1).max(80) }).safeParse(req.body); if (!b.success) return bad(reply, 'Choose a supplier.');
+    const due = floor().supply.lines.filter((l) => l.supplier === b.data.supplier && (l.state === 'out' || l.state === 'now' || l.state === 'soon') && l.orderPacks > 0); if (!due.length) return bad(reply, 'Nothing from this supplier needs ordering yet.', 409);
+    const f = ownFloor(); const t = todayISO(); for (const l of due) { const s = f.supplies.find((x) => x.id === l.id); if (s) order(s, l.orderPacks, t); }
+    return { ordered: due.map((l) => ({ id: l.id, name: l.name, packs: l.orderPacks, cost: l.orderCost })), ...keepFloor(f) };
+  });
+  app.post('/floor/machines', async (req, reply) => {
+    const b = MachineIn.partial({ uses: true, serviceEveryMonths: true, lastService: true, status: true, note: true }).safeParse(req.body); if (!b.success) return bad(reply, 'A machine needs a name and a room.');
+    const f = ownFloor(); f.machines.push({ id: newId('m'), uses: ['all'], serviceEveryMonths: 0, status: 'working', ...b.data }); return keepFloor(f);
+  });
+  app.put<{ Params: { id: string } }>('/floor/machines/:id', async (req, reply) => {
+    const b = MachineIn.partial().safeParse(req.body); const f = ownFloor(); const m = f.machines.find((x) => x.id === req.params.id); if (!m) return bad(reply, 'Machine not found.', 404); if (!b.success) return bad(reply, 'Check the service dates and the room.');
+    Object.assign(m, b.data); return keepFloor(f);
+  });
+  app.delete<{ Params: { id: string } }>('/floor/machines/:id', async (req) => { const f = ownFloor(); f.machines = f.machines.filter((m) => m.id !== req.params.id); return keepFloor(f); });
 
   /* the agents: what they ask, what is on the list, the record, and how much each one does on its own */
   app.get('/agents', async () => agentsView());
@@ -148,6 +203,8 @@ export async function routes(app: FastifyInstance, store: Store, mediaDir: strin
     { name: 'local_market', title: 'Local market', description: 'How the practice compares with the practices nearby, and what patients in the area are looking for.', inputSchema: none,
       run: () => { const c = analyseCompetitors(store.practice, store.competitors), d = demandView(); return [head(), `Reviews: ranked ${c.standing.reviewRank} of ${c.standing.of} nearby by number of reviews, ${c.standing.ratingRank} by rating.`, ...c.findings.map((f) => `${f.severity}: ${f.title}. ${f.detail} Suggested: ${f.action}`),
         'What sets it apart: ' + (c.angles.join(' ') || 'not yet known'), 'Patients nearby look for (and it offers): ' + d.focus.map((x) => `${x.name} (interest ${x.interest}, ${x.trendPct >= 0 ? '+' : ''}${x.trendPct}% in a year)`).join('; '), 'Worth looking at adding: ' + (d.toAdd.map((x) => x.name).join('; ') || 'nothing stands out'), `Demand figures: ${d.source}.`].join('\n'); } },
+    { name: 'practice_floor', title: 'Rooms, machines and supplies', description: 'The practice map in numbers: chair hours expected against staffed hours for the next twelve weeks, what needs ordering today and from which supplier, what each supplier will cost, and machines that are down or due a service. Never a patient.', inputSchema: none,
+      run: () => { const f = floor(); return [head(), f.sample ? 'The shelf and machines are the built-in sample until the practice enters its own.' : '', floorBrief(f), `How the forecast is made: ${f.demand.method.join(' ')}`].filter(Boolean).join('\n'); } },
     { name: 'marketing_calendar', title: 'Marketing calendar', description: 'This month of posts, videos, newsletters and print: what is planned, what waits for approval, what is published and which themes are short.', inputSchema: none,
       run: () => { const v = view(); return [head(), `This month: ${v.glance.planned} planned, ${v.glance.inProduction} in the works, ${v.glance.published} published.`, ...v.mix.map((m) => `${m.name}: ${m.count} of ${m.target}${m.gap > 0 ? ` (${m.gap} short)` : ''}`), ...store.pieces.slice(0, 15).map((p) => `${p.stage}: ${p.title} (${KIND_LABEL[p.kind]}${p.scheduledFor ? ', ' + p.scheduledFor : ''})`)].join('\n'); } },
   ] });
