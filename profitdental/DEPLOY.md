@@ -1,19 +1,66 @@
 # Hosting ProfitDental on Google Cloud
 
-One Cloud Run service runs the whole app (screens and API on one port). It keeps its records in
-Spanner and a reporting copy in BigQuery, and signs in to both as its own service account, so there
-are no key files to manage.
+There are two ways. **Way A** is how the Centauri agent is hosted: one button in GitHub Actions, the
+screens on Firebase Hosting, Google sign-in in front. **Way B** is the same server set up by hand with
+`gcloud`, for when you want to see every step or keep it off Firebase.
 
 ```
-browser ── Google sign-in ──▶ Cloud Run "profitdental" ──▶ Spanner   (the records, incl. patients)
-                                       │
-                                       └──────────────▶ BigQuery  (reporting copy, no patient names)
+                       ┌─ Firebase Hosting  <site>.web.app   (the screens)
+browser ─ Google ──────┤
+          sign-in      └─ /api  /mcp  /media ─▶ Cloud Run "profitdental" ─▶ Spanner   (the records, incl. patients)
+                                                        │                ─▶ BigQuery  (reporting copy, no patient names)
+                                                        ├─▶ Claude, GPT, Gemini, Grok, Meta, Kimi, GLM  (totals only)
+                                                        └─▶ Centauri  (the agents' record: totals only)
 ```
 
-**What has and has not been tried.** The container's build and start steps were run by hand and the
-result served the app on port 8080; the image itself was not built with Docker, and nothing here has
-been run against a real Google Cloud project. Command and flag names were checked against
-`gcloud` 570's own help text. Treat the first run as a first run.
+**What has and has not been tried.** The server, the sign-in check, the model ladder, the ledger client
+and the connector are covered by tests that run on every deploy, with stand-ins for Google, the model
+providers and Centauri. The container's build and start steps were run by hand. **Nothing here has been
+run against a real Google Cloud or Firebase project, a real model key or a live Centauri**, and the
+workflow in Way A has never been run: its scripts were syntax-checked and its settings files generated
+with stand-in values. Command and flag names were checked against `gcloud` 570's own help text. Treat
+the first run as a first run.
+
+## Way A: one button, like the Centauri agent
+
+The workflow is `.github/workflows/profitdental-gcp.yml`. GitHub only shows a "Run workflow" button for
+workflows on the default branch, so **merge the pull request first**.
+
+1. **The deploy account.** The workflow signs in with the repository secret
+   `FIREBASE_SERVICE_ACCOUNT_P360`, the same JSON key the Centauri agent's workflows use. This repository
+   does not have it yet: copy the secret over (Settings → Secrets and variables → Actions → New
+   repository secret). That account needs, in the project: Cloud Run Admin, Cloud Build Editor, Artifact
+   Registry Admin, Service Account User, Service Account Admin, Project IAM Admin, Spanner Database
+   Admin, Secret Manager Admin, Firebase Hosting Admin and Service Usage Admin. Where it lacks one, the
+   run says which step failed; the roles for the app's own account can also be granted by hand (step 4
+   of Way B).
+2. **Optional secrets**, any or none: `ANTHROPIC_API_KEY`, `OPENAI_KEY`, `GEMINI_KEY`, `GROK_KEY`,
+   `META_KEY`, `KIMI_KEY`, `GLM_KEY` (one per AI model), `CENTAURI_URL` and `CENTAURI_TOKEN` (the agents'
+   ledger), `PROFITDENTAL_MCP_TOKEN` (the connector; left out, the run makes one), `FIREBASE_WEB_API_KEY`
+   (left out, the run reads it from the project's first Firebase web app), and `META_PAGE_ID`,
+   `META_PAGE_TOKEN`, `META_IG_USER_ID` for posting. The run copies keys into Secret Manager; none is
+   printed.
+3. **Run it.** Actions → "ProfitDental on Google Cloud" → Run workflow. Fill in who may sign in
+   (`you@gmail.com, @yourpractice.com`). The defaults put it in project `p360-landed-cost` at
+   `https://profitdental-agentic.web.app`, in the project's only Spanner instance. If the project has
+   none, create one first (step 3 of Way B) or name it in the form.
+4. **Once, by hand.** Firebase console → Authentication → Settings → Authorized domains → add
+   `profitdental-agentic.web.app` (and the Cloud Run address, if you will use that too). Google sign-in
+   refuses an address that is not on that list. The run's summary repeats this with your site name.
+5. **Open the address** in the run summary and sign in.
+
+Things to know about this way:
+
+- Firebase Hosting can only pass requests to a Cloud Run service that is open to the internet, so the
+  service is deployed open and **the app's own sign-in is the lock**: every `/api` request is checked on
+  the server (a Google account, a verified email, on your list). With sign-in not configured the server
+  refuses every request rather than run open.
+- Firebase Hosting cuts any request off at 60 seconds. Live web research by an AI model can take longer.
+  If a research button times out, open the app at the Cloud Run address in the run summary instead (add
+  it to Authorized domains too); the server allows five minutes there.
+- Pictures uploaded in the app are kept on the container's disk, which does not outlive a restart.
+
+## Way B: by hand with gcloud
 
 ## Before you start
 
@@ -24,6 +71,8 @@ been run against a real Google Cloud project. Command and flag names were checke
 - A terminal with `gcloud`, `git` and Node 20+. **Cloud Shell** (the `>_` button in the Google Cloud
   console) has all three and is already signed in as you.
 - The code. Until the pull request is merged it lives on the branch `claude/wizardly-feynman-7ro9ok`.
+
+The numbered steps below are Way B.
 
 ## 1. Get the code and set your names
 
@@ -69,7 +118,7 @@ gcloud spanner instances create $SPANNER_INSTANCE --config=regional-$REGION --de
 gcloud spanner instances create $SPANNER_INSTANCE --config=regional-$REGION --description="ProfitDental" --edition=STANDARD --processing-units=100
 ```
 
-Then create the database and its 12 `Pd*` tables. This runs as you, from the `profitdental` folder,
+Then create the database and its 13 `Pd*` tables. This runs as you, from the `profitdental` folder,
 and is safe to run again:
 
 ```bash
@@ -80,7 +129,7 @@ npm --prefix api ci
 npm run spanner:apply -- --create-database
 ```
 
-It should end with `applied 12 of 12 tables to profitdental/profitdental: …`.
+It should end with `applied 13 of 13 tables to profitdental/profitdental: …`.
 
 ## 4. Create the account the app runs as
 
@@ -107,7 +156,7 @@ Why each flag is there:
 
 | Flag | Reason |
 |---|---|
-| `--no-allow-unauthenticated` | **The app has no sign-in of its own.** Anyone who can reach it can read the patient lists. Never deploy it open. |
+| `--no-allow-unauthenticated` | Google refuses anyone you have not let in before the request reaches the app (step 6, options A and B). To use the app's own Google sign-in instead, see step 6, option C. On Cloud Run the app refuses every request until one of the two is chosen: add `PROFITDENTAL_AUTH=off` to the variables here when Google guards it as in options A and B. |
 | `--no-cpu-throttling` | The reporting copy is sent to BigQuery about 20 seconds *after* a change. Without this, Cloud Run pauses the app between requests and that never runs. |
 | `--min-instances=1` | Keeps it awake so the first click of the day is not slow. Costs a small always-on charge; drop it to save money. |
 | `--max-instances=1` | The app keeps a working copy in memory. A second copy would lag the first by up to 10 seconds. One practice does not need two. |
@@ -159,6 +208,20 @@ gcloud run services proxy profitdental --region $REGION --port=8080
 Then open `http://localhost:8080`. To let a colleague do the same, give their account
 `roles/run.invoker` on the service with `gcloud run services add-iam-policy-binding`.
 
+### Option C: the app's own Google sign-in (what Way A uses)
+
+The app checks a Firebase sign-in itself, so it can sit behind Firebase Hosting or be opened directly.
+It needs a Firebase project (the same Google Cloud project is fine) with Google enabled under
+Authentication → Sign-in method, and the app's address under Authentication → Settings → Authorized
+domains. The web key is in Firebase console → Project settings → Your apps.
+
+```bash
+gcloud run services update profitdental --region $REGION --allow-unauthenticated --update-env-vars="^|^PROFITDENTAL_AUTH=firebase|FIREBASE_PROJECT_ID=$PROJECT_ID|FIREBASE_WEB_API_KEY=your-web-key|PROFITDENTAL_ALLOWED_EMAILS=dentist@example.com,@yourpractice.com"
+```
+
+Only Google accounts with a verified email on `PROFITDENTAL_ALLOWED_EMAILS` get in; `@yourpractice.com`
+admits everyone at that domain; an empty list admits nobody.
+
 ## 7. Check it worked
 
 1. Open the app → **Settings**. "Database (Spanner)" should say **Connected** and "Reporting
@@ -186,7 +249,9 @@ gcloud run services update profitdental --region $REGION --update-secrets=ANTHRO
 
 | What | Settings | Notes |
 |---|---|---|
-| AI writing | secret `ANTHROPIC_API_KEY` | Without it the app writes from its built-in templates. Patient records are never sent; only totals are. |
+| AI writing and research | secret `ANTHROPIC_API_KEY` for Claude, and any of `OPENAI_KEY`, `GEMINI_KEY`, `GROK_KEY`, `META_KEY`, `KIMI_KEY`, `GLM_KEY` | Without any, the app writes from its built-in templates. The first connected model answers and the next takes over if it cannot; `PROFITDENTAL_AI_ORDER=gemini,anthropic` changes the order. Each provider's newest model is found and tested by itself. Patient records are never sent to any of them; only totals are. |
+| The agents' ledger | env `CENTAURI_URL`, secret `CENTAURI_TOKEN` | Each answer you give an agent is also written to your Centauri database. Totals only. The record is kept in Spanner either way. |
+| Connector for Claude | secret `PROFITDENTAL_MCP_TOKEN` | Opens `/mcp` to assistants that send the token: in Claude, add a custom connector with the address `https://your-address/mcp/<token>`. Read-only, totals only. Not reachable while Google guards the service (options A and B). |
 | Facebook posting | env `META_PAGE_ID`, secret `META_PAGE_TOKEN` | |
 | Instagram posting | also env `META_IG_USER_ID` and `PUBLIC_BASE_URL` | Instagram fetches the picture from a public web address. An app kept private as above cannot serve it, so direct Instagram posting will fail; use "download and post by hand" until there is a separate public place for pictures. |
 

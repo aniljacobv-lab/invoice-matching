@@ -6,6 +6,7 @@ competition, and hire. Written for a dentist, not a marketer: every screen says 
 | Screen | What it does |
 |---|---|
 | **Today** | The three most valuable things to do this week, a local marketing tip, what is coming up |
+| **Your agents** | Eight agents watch the practice and prepare. One ranked list of decisions, each with its reason; you approve, change or say not now, and each agent learns from the answer. See below |
 | **Profit plan** | Where the next open chair-hour and the next dollar should go: what to fill, what to promote, what to hold, and whether to add staff time. See below |
 | **Create** | Social posts, short videos, newsletters and print pieces (postcard, flyer, door hanger, poster). Checks each piece against dental advertising rules, then publishes or hands you the text to paste |
 | **Patients** | Who to contact and why, worked out from bookings and treatment history: overdue cleanings, unscheduled treatment, unused insurance benefits, missing-tooth follow-ups and more, each with a ready message. Production by month |
@@ -31,7 +32,7 @@ npm start          # http://localhost:3002
 For development, run `npm --prefix api run dev` and `npm --prefix web run dev` (http://localhost:5175).
 
 ```bash
-npm test           # type check + 58 tests (2 need an emulator and are skipped without one)
+npm test           # type check + 76 tests (2 need an emulator and are skipped without one)
 ```
 
 ## The Profit plan: what the other tools do not do
@@ -113,7 +114,7 @@ Without any settings the practice is kept in a JSON file (`api/.data/store.json`
 export GOOGLE_CLOUD_PROJECT=my-project
 export SPANNER_INSTANCE=my-instance
 export PROFITDENTAL_SPANNER_DATABASE=profitdental     # or SPANNER_DATABASE
-npm run spanner:apply -- --create-database             # creates the 12 Pd* tables; safe to re-run
+npm run spanner:apply -- --create-database             # creates the 13 Pd* tables; safe to re-run
 npm start
 ```
 
@@ -152,11 +153,40 @@ app's own count; if BigQuery is down the app carries on and counts it itself.
 (`gcloud emulators spanner start`), `npm run spanner:apply` creates the instance and database too, and
 `npm test` runs the two emulator tests instead of skipping them.
 
+## Your agents
+
+The capabilities of the Centauri agent on the P360 platform, brought to a dental practice.
+
+- **Eight seats.** Schedule, Patients, Marketing, Competitors, Demand, Community and Team each watch one
+  part of the practice; the Practice Chief sets their suggestions against each other.
+- **One list.** Every suggestion is ranked by what it is worth, how soon it is due, how sure the agent
+  is, whether it serves a priority you set, and how often you have taken that agent's suggestions. Each
+  says why it sits where it does.
+- **Disagreements are shown, not hidden.** When one agent wants more of something on a chair another
+  agent says is full, both suggestions say so and you decide them together.
+- **You decide.** Approve, approve with a change, or not now with a reason. Mark work done and whether
+  it worked. An undo is kept as an undo; nothing is erased.
+- **It learns.** After three answers an agent's suggestions move up or down with how often you take
+  them, and a step that did not work comes back to you instead of being repeated.
+- **You set how much each agent does alone**, in five stages from "Shadow" to "Exceptions only", with a
+  dollar limit and a confidence floor. Hiring, and anything two agents disagree about, always comes to
+  you.
+- **Ask your agents** a question in plain words, answered from the practice's totals by the first
+  connected AI model, or by every connected model side by side.
+- **The record is kept twice** when `CENTAURI_URL` is set: in the practice's own database, and as facts
+  in your Centauri database (when it was decided, when it was recorded).
+- **Claude can ask too.** With `PROFITDENTAL_MCP_TOKEN` set, `/mcp` is a read-only connector: the
+  decisions waiting, the plan, the record, the local market. Totals only, never a patient.
+
 ## Optional connections
 
 | Setting | What it switches on |
 |---|---|
-| `ANTHROPIC_API_KEY` (or `ant auth login`) | AI writing in your practice's voice, and live research of competitors, patient demand, events and pay. `PROFITDENTAL_MODEL` picks the model (default `claude-opus-5-5`); `PROFITDENTAL_AI=off` forces it off |
+| `ANTHROPIC_API_KEY` (or `ant auth login`) | AI writing in your practice's voice, and live research of competitors, patient demand, events and pay, with Claude. `PROFITDENTAL_MODEL` picks the model (default `claude-opus-5-5`); `PROFITDENTAL_AI=off` forces all AI off |
+| `OPENAI_KEY`, `GEMINI_KEY`, `GROK_KEY`, `META_KEY`, `KIMI_KEY`, `GLM_KEY` | The other frontier models: GPT, Gemini, Grok, Meta Muse, Kimi, GLM. Any, all or none. The first connected model answers; if it fails or is out of credit the next one does, and the app says who answered. Each provider's newest model is found from its own listing and tested before use. `PROFITDENTAL_AI_ORDER=gemini,anthropic` sets the order. Research uses only the ones that can search the web (Claude, GPT, Gemini, Grok) |
+| `CENTAURI_URL`, `CENTAURI_TOKEN` | Also write each answer you give an agent to your Centauri database |
+| `PROFITDENTAL_MCP_TOKEN` | Open the read-only connector for Claude and other assistants at `/mcp` |
+| `PROFITDENTAL_AUTH=firebase`, `FIREBASE_PROJECT_ID`, `FIREBASE_WEB_API_KEY`, `PROFITDENTAL_ALLOWED_EMAILS` | Google sign-in: only the listed Google addresses (or `@domain`) get in, checked on the server for every request |
 | `META_PAGE_ID`, `META_PAGE_TOKEN` | Post pictures straight to your Facebook Page |
 | `META_IG_USER_ID`, `META_PAGE_TOKEN`, `PUBLIC_BASE_URL` | Post pictures straight to Instagram (Instagram fetches the picture from `PUBLIC_BASE_URL`) |
 | `PORT`, `HOST` | Where the server listens (default `3002`, all interfaces) |
@@ -164,11 +194,15 @@ app's own count; if BigQuery is down the app carries on and counts it itself.
 Without them everything still works: drafts come from the built-in topic library, and publishing is
 "copy the text, open the app, paste".
 
-**Patient records are never put into an AI prompt.** The AI sees only counts and totals (for example
-"112 patients overdue for a cleaning"), never a name or a chart.
+**Patient records are never put into an AI prompt, whichever model answers.** A model sees only counts
+and totals (for example "112 patients overdue for a cleaning"), never a name or a chart. The same holds
+for the Centauri ledger and the connector.
 
-When AI is on, requests enable the server-side refusal fallback, so a request the main model declines
-may be answered by another Claude model.
+With Claude, requests enable the server-side refusal fallback, so a request the main model declines may
+be answered by another Claude model.
+
+To put it on the internet, see [DEPLOY.md](DEPLOY.md): one button in GitHub Actions hosts it on Google
+Cloud the way the Centauri agent is hosted.
 
 ## What it does not do (yet)
 
@@ -177,7 +211,12 @@ may be answered by another Claude model.
 - Videos are silent slide-style clips recorded in the browser (MP4 or WebM); you upload them yourself.
 - Newsletters are downloaded or copied as HTML for your email tool; the app does not send email.
 - Messages to patients are written for you to copy; the app does not send texts or emails to patients.
-- There is no sign-in. Run it on a private network or put your own login in front of it.
+- Sign-in is off unless it is set up (see Optional connections). On your own computer that is fine; on
+  Cloud Run the app refuses every request until sign-in is chosen.
+- The agents prepare and keep the to-do list. They do not send a message, publish a post or book a
+  patient by themselves, at any stage.
+- No model key, Centauri database or Google project was available where this was built, so those
+  connections are covered by tests with stand-ins and have not been run live.
 - Pay figures are U.S. Bureau of Labor Statistics national medians (May 2024) for dentists, hygienists
   and dental assistants, adjusted for your area's cost of living. Front desk and office manager have no
   built-in figure; AI research fills them in.
@@ -191,12 +230,19 @@ may be answered by another Claude model.
 api/   Fastify + TypeScript
   src/lib/        revenue, market, grow, team, content, publish: plain functions, no AI needed
   src/lib/plan.ts the Profit plan: chair time, profit per chair-hour, fill order, promote/hold, staffing
-  src/lib/ai.ts   optional Claude calls (structured output, web search)
+  src/lib/agents.ts   the eight seats: one ranked list, disagreements, learning, how much each does alone
+  src/lib/ai.ts       optional AI calls: Claude through the Anthropic SDK, the others through models.ts
+  src/lib/models.ts   GPT, Gemini, Grok, Meta, Kimi, GLM: newest model picked and tested, fallback
+  src/lib/centauri.ts the agents' record as facts in Centauri
+  src/lib/auth.ts     Google sign-in (Firebase ID tokens checked on the server)
+  src/lib/mcp.ts      the read-only connector for assistants
   src/lib/spanner-store.ts, spanner-json.ts   Spanner storage
   src/lib/warehouse.ts                        BigQuery reporting copy
   src/store.ts    in-memory state, written through to Spanner or the file
   spanner-schema.sql, scripts/spanner-apply.ts
 web/   React + Vite + Tailwind
+firebase.json, .firebaserc, Dockerfile, DEPLOY.md        hosting on Google Cloud
+../.github/workflows/profitdental-gcp.yml               the one-button deploy
 ```
 
 The Spanner and BigQuery layers follow the p360intel platform's patterns
@@ -204,4 +250,7 @@ The Spanner and BigQuery layers follow the p360intel platform's patterns
 `functions/price-validation/bigquery.js`): the same environment variables, tenant key first in every
 primary key, a JSON column carrying the whole record beside typed columns, number-safe JSON writes,
 and a BigQuery adapter that loads whole tables. The content pipeline (draft → compliance check →
-approve → publish) follows its marketing module.
+approve → publish) follows its marketing module. The agents follow `functions/agent-core.js` and
+`agent-learning.js`; the model ladder follows `agent-tier.js`, `model-picker.js` and
+`agentEnsemble.js`; the ledger client follows `centauri-client.js`; the connector follows
+`roxi-mcp.js`; sign-in follows `sign-in-policy.js`.

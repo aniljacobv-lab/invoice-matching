@@ -1,0 +1,14 @@
+{
+  "projects": {
+    "default": "p360-landed-cost"
+  },
+  "targets": {
+    "p360-landed-cost": {
+      "hosting": {
+        "app": [
+          "profitdental-agentic"
+        ]
+      }
+    }
+  }
+}
