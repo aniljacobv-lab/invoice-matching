@@ -13,9 +13,12 @@ import type { Service } from '../../../api/src/lib/services';
 import type { StorageStatus } from '../../../api/src/store';
 import type { WarehouseStatus } from '../../../api/src/lib/warehouse';
 import type { TrendMonth } from '../../../api/src/lib/revenue';
+import type { Plan as PlanCore, ChairPlan, ItemEconomics, Signal, Staffing, Move, Schedule } from '../../../api/src/lib/plan';
 
 export type { Practice, Piece, Opportunity, RevenueMetrics, Competitor, LocalEvent, ChannelKey, Kind, PrintFormat, CompetitorAnalysis, DemandView, Playbook, Partner, PayBenchmark, Readiness, StrategyView, Pillar, ChannelInfo, Check, Idea, ChannelStatus, PublishResult, PayResearch, Service, StorageStatus, WarehouseStatus, TrendMonth };
 export type PieceC = Piece & { checks: Check[] };
+export type { ChairPlan, ItemEconomics, Signal, Staffing, Move, Schedule };
+export type Plan = PlanCore & { sample: boolean };
 export interface Status { ai: { available: boolean; model: string; reason?: string }; channels: ChannelStatus[]; sampleBook: boolean; samplePractice: boolean; storage: StorageStatus; warehouse: WarehouseStatus }
 export interface Catalog { services: Service[]; features: { key: string; name: string; plain: string }[]; pillars: Pillar[]; channels: ChannelInfo[]; topics: { key: string; title: string; pillar: string }[]; printFormats: { key: PrintFormat; label: string; size: string; use: string }[]; kinds: Record<Kind, string>; importColumns: Record<string, string> }
 export interface Trends { source: 'bigquery' | 'app'; months: TrendMonth[]; check: { agrees: boolean; bigquery: number; app: number } | null; note: string | null }
@@ -25,6 +28,7 @@ export interface Today {
   market: { finding: CompetitorAnalysis['findings'][number] | null; angle: string | null; focus: DemandView['rows'][number] | null; toAdd: DemandView['rows'][number] | null };
   content: { glance: StrategyView['glance']; gaps: { name: string; gap: number }[]; dueThisWeek: { id: string; title: string; kind: Kind; stage: string; date: string }[]; waiting: number };
   events: LocalEvent[]; hiring: Readiness;
+  plan: { headline: string; moves: Move[]; chairs: { provider: string; label: string; pct: number; open: number; state: 'open' | 'tight' | 'full' }[] };
 }
 
 export class ApiError extends Error { constructor(message: string, readonly status: number, readonly body: Record<string, unknown>) { super(message); } }
@@ -43,6 +47,8 @@ export const api = {
   today: () => call<Today>('GET', '/today'),
   revenue: () => call<{ metrics: RevenueMetrics; opportunities: Opportunity[]; totalExpected: number; sample: boolean }>('GET', '/revenue'),
   trends: () => call<Trends>('GET', '/trends'),
+  plan: () => call<Plan>('GET', '/plan'),
+  savePlanFigures: (f: { schedule?: Schedule; economics?: Record<string, { minutes: number; costPct: number } | null> }) => call<Plan>('PUT', '/plan/assumptions', f),
   syncWarehouse: () => call<WarehouseStatus>('POST', '/warehouse/sync', {}),
   contacted: (key: string, patientId: string, contacted: boolean) => call('POST', '/revenue/contacted', { key, patientId, contacted }),
   importPatients: (files: Record<string, string>) => call<{ counts: Record<string, number>; skipped: Record<string, number> }>('POST', '/patients/import', files),

@@ -28,6 +28,19 @@ export default function TodayPage({ ctx }: { ctx: Ctx }) {
         </div>
       </section>
 
+      <Card className="mb-6">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0 flex-1"><div className="text-sm font-bold uppercase tracking-wide text-brand-700">🧭 Your profit plan</div>
+            <p className="mt-1 text-lg font-semibold leading-snug text-slate-900">{d.plan.headline}</p></div>
+          <button className="btn btn-primary btn-sm" onClick={() => ctx.go('plan')}>Open the plan →</button>
+        </div>
+        <div className="mt-3 flex flex-wrap gap-x-6 gap-y-2">
+          {d.plan.chairs.map((c) => <div key={c.provider} className="min-w-[180px] flex-1"><div className="flex justify-between text-sm"><span className="font-semibold text-slate-700">{c.label}</span><span className="tabular-nums text-slate-500">{c.pct}% booked</span></div>
+            <div className="mt-1 h-2 overflow-hidden rounded-full bg-stone-200" role="img" aria-label={`${c.label}: ${c.pct}% booked, ${c.open} hours open`}><div className="h-full rounded-full bg-brand-600" style={{ width: `${Math.min(100, c.pct)}%` }} /></div></div>)}
+        </div>
+        {d.plan.moves[0] && <p className="mt-3 text-sm text-slate-600"><strong className="text-slate-800">First:</strong> {d.plan.moves[0].title}.</p>}
+      </Card>
+
       <h2 className="h-section mb-3">Three things to do this week</h2>
       <div className="mb-6 grid gap-4 md:grid-cols-3">
         {d.moves.map((mv, i) => (

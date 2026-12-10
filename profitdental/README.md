@@ -6,6 +6,7 @@ competition, and hire. Written for a dentist, not a marketer: every screen says 
 | Screen | What it does |
 |---|---|
 | **Today** | The three most valuable things to do this week, a local marketing tip, what is coming up |
+| **Profit plan** | Where the next open chair-hour and the next dollar should go: what to fill, what to promote, what to hold, and whether to add staff time. See below |
 | **Create** | Social posts, short videos, newsletters and print pieces (postcard, flyer, door hanger, poster). Checks each piece against dental advertising rules, then publishes or hands you the text to paste |
 | **Patients** | Who to contact and why, worked out from bookings and treatment history: overdue cleanings, unscheduled treatment, unused insurance benefits, missing-tooth follow-ups and more, each with a ready message. Production by month |
 | **Competitors** | How you compare with nearby practices, and the angles only you can claim |
@@ -30,8 +31,61 @@ npm start          # http://localhost:3002
 For development, run `npm --prefix api run dev` and `npm --prefix web run dev` (http://localhost:5175).
 
 ```bash
-npm test           # type check + 46 tests (2 need an emulator and are skipped without one)
+npm test           # type check + 58 tests (2 need an emulator and are skipped without one)
 ```
+
+## The Profit plan: what the other tools do not do
+
+The established tools each own one slice. Dental Intelligence reports on the practice (scorecards,
+morning huddle, follow-ups, an AI assistant that answers questions about your data). RevenueWell sends
+campaigns and reminders. Birdeye manages reviews, listings and social. Each now also sells an AI
+receptionist. None of them, in what they publish, sets those slices against each other to answer the
+question a dentist has on a Monday morning: *I have this much open time, these patients waiting, this
+market and this team. What do I do first, what do I stop paying to promote, and do I hire?*
+
+The Profit plan answers it from four things the app already holds:
+
+1. **Open chair time.** Your appointment book for the next four weeks against the days each chair is
+   staffed, separately for the dentist, hygiene, and a spare room an assistant can use.
+2. **What an hour in the chair leaves.** For each kind of work: your own average fee, less lab and
+   supplies, less the pay of the team member in the room, per hour the chair is held. Ranked, because the
+   biggest fee is often not the best hour.
+3. **Who is waiting.** The lists on the Patients page, turned into hours of work at the share who say yes.
+4. **The market and local pay.** What local patients want, how many nearby practices offer it, and what
+   a hygienist or an associate costs where you are.
+
+From those it gives:
+
+- **A fill order.** Open time goes to the waiting work that leaves the most per hour, until the time runs out.
+- **Promote / keep steady / hold.** Outside promotion is recommended only for time your own waiting
+  patients would not fill, and held for any chair that cannot seat the patients it already has.
+- **Add time or fill first.** When a chair is full with patients waiting, what one more day a week costs
+  in local pay, what it brings in, and how many weeks the waiting patients alone would fill it.
+
+Team & pay takes its hiring verdict from the same appointment book, and when AI writing is on it is told
+which services have room, so it does not write promotions for a chair that is full.
+
+How long each kind of work holds a chair, and its lab-and-supply cost, **start as planning figures, not
+from your records**. "Use my own figures" on the plan replaces them. The result is what is left after
+lab, supplies and team pay. It is not net profit: rent, the front desk and the dentist's own pay are not
+taken off.
+
+**What "not in the market" rests on.** A search of vendor pages, directories and trade press in December
+2026, not a hands-on trial of each product. It found analytics with production per hour (Dental
+Intelligence, NexHealth), reactivation lists ranked by production (Dental Intelligence, Weave), one
+older product that matched open chair time to the most productive appointments (MMG Fusion ChairFill,
+launched 2017), and agencies that throttle ads when a schedule fills. It found no product that ranks
+work by profit per chair-hour, ties promotion to the open time left after waiting patients are seated,
+and costs a hiring decision from the same appointment book with local pay. A product may exist that the
+search missed.
+
+Sources: [Dental Intelligence analytics](https://www.dentalintel.com/analytics),
+[Dental Intelligence Explorer and AI Receptionist](https://dentalintel.com/blog-posts/theyre-finally-here-meet-explorer-and-ai-receptionist),
+[RevenueWell](https://revenuewell.com/),
+[Birdeye for dental](https://birdeye.com/blog/dental-practice-marketing/),
+[NexHealth Insights](https://www.nexhealth.com/features/insights),
+[Weave analytics](https://www.getweave.com/dental-practice-analytics/),
+[MMG Fusion ChairFill](https://www.dentaltown.com/news/details/10313/mmg-fusion-launches-chairfill-module-at-ada).
 
 ## Your own data
 
@@ -43,7 +97,7 @@ from your practice software (Dentrix, Eaglesoft, Open Dental and others):
 | Patient list (required) | `patient_id, first_name, last_name, date_of_birth, phone, email, insurance, benefit_max, benefit_remaining, member_plan, do_not_contact` |
 | Completed treatment | `patient_id, date, code, fee` (one row per procedure, CDT codes) |
 | Treatment plans | `patient_id, code, fee, proposed_on, status` |
-| Future appointments | `patient_id, date, type` |
+| Future appointments | `patient_id, date, type`. The Profit plan's open chair time comes from this file: a type containing "hygiene", "cleaning", "recall" or "prophy" is hygiene time, anything else the dentist's |
 
 Competitors, patient demand and events start as **fictional sample data**, marked "Sample" on screen.
 Replace them by hand, or switch on AI research (below).
@@ -136,6 +190,7 @@ may be answered by another Claude model.
 ```
 api/   Fastify + TypeScript
   src/lib/        revenue, market, grow, team, content, publish: plain functions, no AI needed
+  src/lib/plan.ts the Profit plan: chair time, profit per chair-hour, fill order, promote/hold, staffing
   src/lib/ai.ts   optional Claude calls (structured output, web search)
   src/lib/spanner-store.ts, spanner-json.ts   Spanner storage
   src/lib/warehouse.ts                        BigQuery reporting copy

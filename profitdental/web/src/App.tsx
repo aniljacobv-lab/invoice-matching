@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { api, type Status, type Catalog, type Practice } from './lib/api';
 import { Spinner, ErrorNote } from './components/ui';
 import TodayPage from './pages/TodayPage';
+import PlanPage from './pages/PlanPage';
 import StudioPage from './pages/StudioPage';
 import PatientsPage from './pages/PatientsPage';
 import CompetitorsPage from './pages/CompetitorsPage';
@@ -10,11 +11,12 @@ import GrowPage from './pages/GrowPage';
 import TeamPage from './pages/TeamPage';
 import SettingsPage from './pages/SettingsPage';
 
-export type PageKey = 'today' | 'create' | 'patients' | 'competitors' | 'demand' | 'grow' | 'team' | 'settings';
+export type PageKey = 'today' | 'plan' | 'create' | 'patients' | 'competitors' | 'demand' | 'grow' | 'team' | 'settings';
 export interface Ctx { status: Status; catalog: Catalog; practice: Practice; go: (page: PageKey, param?: string) => void; param: string; refresh: () => Promise<void> }
 
 const NAV: { key: PageKey; label: string; icon: string; hint: string }[] = [
   { key: 'today', label: 'Today', icon: '☀️', hint: 'What to do this week' },
+  { key: 'plan', label: 'Profit plan', icon: '🧭', hint: 'Where your next hour goes' },
   { key: 'create', label: 'Create', icon: '✏️', hint: 'Posts, videos, newsletters, print' },
   { key: 'patients', label: 'Patients', icon: '💬', hint: 'Who to contact, and why' },
   { key: 'competitors', label: 'Competitors', icon: '🔭', hint: 'How you compare nearby' },
@@ -36,7 +38,7 @@ export default function App() {
   if (error && !base) return <div className="mx-auto max-w-xl p-10"><h1 className="h-page mb-3">ProfitDental</h1><ErrorNote error={`The app could not reach its server. ${error}`} /><button className="btn btn-primary" onClick={() => void refresh()}>Try again</button></div>;
   if (!base) return <div className="p-10"><Spinner label="Opening ProfitDental…" /></div>;
   const ctx: Ctx = { ...base, go, param: route.param, refresh };
-  const Page = { today: TodayPage, create: StudioPage, patients: PatientsPage, competitors: CompetitorsPage, demand: DemandPage, grow: GrowPage, team: TeamPage, settings: SettingsPage }[route.page];
+  const Page = { today: TodayPage, plan: PlanPage, create: StudioPage, patients: PatientsPage, competitors: CompetitorsPage, demand: DemandPage, grow: GrowPage, team: TeamPage, settings: SettingsPage }[route.page];
 
   return (
     <div className="min-h-full lg:flex">

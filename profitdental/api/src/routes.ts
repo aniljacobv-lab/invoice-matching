@@ -12,6 +12,7 @@ import type { Warehouse, WarehouseStatus } from './lib/warehouse.js';
 import { analyseCompetitors, analyseDemand } from './lib/market.js';
 import { PLAYBOOKS, partners, outreachLetter, tipOfDay } from './lib/grow.js';
 import { payBenchmarks, hiringReadiness, jobPost, ASSOCIATE_MODELS } from './lib/team.js';
+import { buildPlan, planBrief, WORK, type Plan } from './lib/plan.js';
 import { strategyView, strategyBrief, PILLARS, CHANNELS, KIND_LABEL, newId, normalizeEvent, mergeEvents, eventPlan, sanitize } from './lib/content.js';
 import { buildPiece, checkPiece, newsletterEmailHtml, PRINT_FORMATS, type GenerateRequest } from './lib/templates.js';
 import { TOPICS } from './lib/topics.js';
@@ -30,6 +31,9 @@ const PracticePatch = z.object({ name: z.string().min(1).max(80), doctor: z.stri
 const CompetitorIn = z.object({ name: z.string().min(1).max(120), website: z.string().max(300).optional(), distanceMiles: z.number().min(0).max(100).optional(), rating: z.number().min(0).max(5).optional(), reviewCount: z.number().int().min(0).optional(),
   services: z.array(z.string()).optional(), features: z.array(z.string()).optional(), newPatientOffer: z.string().max(240).optional(), postsPerWeek: z.number().int().min(0).max(50).optional(), positioning: z.string().max(400).optional(), notes: z.string().max(1000).optional() });
 
+const PlanAssumptions = z.object({ schedule: z.object({ doctorDays: z.number().min(0.5).max(7), hygieneDays: z.number().min(0.5).max(7), hoursPerDay: z.number().min(1).max(14) }).optional(),
+  economics: z.record(z.string(), z.object({ minutes: z.number().int().min(5).max(600), costPct: z.number().min(0).max(0.95) }).nullable()).optional() });
+
 const NO_WAREHOUSE: WarehouseStatus = { configured: false, connected: false, where: '', syncing: false, lastSyncAt: null, lastError: null, tables: [] };
 
 export async function routes(app: FastifyInstance, store: Store, mediaDir: string, { warehouse = null, mirror = async () => null }: { warehouse?: Warehouse | null; mirror?: () => Promise<WarehouseStatus | null> } = {}) {
@@ -41,9 +45,15 @@ export async function routes(app: FastifyInstance, store: Store, mediaDir: strin
   const revenue = () => { const t = todayISO(); const key = `${t}|${store.changes}`; if (kept?.key !== key) { const book = store.book(t); kept = { key, t, book, m: metrics(book, t), opps: opportunities(book, store.practice, t, store.contacted) }; } return kept; };
   const demandView = (m = revenue().m) => analyseDemand(store.practice, store.competitors, store.demand, m);
   const view = () => strategyView(store.pieces, todayISO().slice(0, 7), { events: store.events });
+  /* the Profit Plan sets the appointment book, the waiting patients, the market and local pay against each other */
+  let keptPlan: { key: string; plan: Plan } | null = null;
+  const plan = () => { const r = revenue(); if (keptPlan?.key !== r.key) keptPlan = { key: r.key, plan: buildPlan(store.practice, r.book, r.opps, demandView(r.m), payBenchmarks(store.practice).rows, r.t) }; return keptPlan.plan; };
+  /** hiring follows the appointment book, so Team & pay and the plan cannot disagree */
+  const readiness = () => { const r = revenue(); const p = plan(); const check = (provider: 'hygiene' | 'doctor') => { const s = p.staffing.find((x) => x.provider === provider); return s && { verdict: s.verdict, line: s.lines[0]! }; };
+    return hiringReadiness(store.practice, r.m, r.opps.find((o) => o.key === 'recall')?.patients ?? 0, { hygiene: check('hygiene'), doctor: check('doctor') }); };
   /** everything a model may know when it writes: the month's plan, the market, and aggregate practice numbers */
   const aiContext = () => { const r = revenue(); const comp = analyseCompetitors(store.practice, store.competitors); const d = demandView(r.m);
-    return `${strategyBrief(view())}\n\nLOCAL MARKET: what sets this practice apart: ${comp.angles.join(' ') || 'not yet known'}. Services local patients want most that this practice offers: ${d.focus.map((x) => x.name).join(', ') || 'unknown'}.\n\n${aggregateForAI(r.book, store.practice, r.t)}\n\nTODAY: ${r.t}.`; };
+    return `${strategyBrief(view())}\n\nLOCAL MARKET: what sets this practice apart: ${comp.angles.join(' ') || 'not yet known'}. Services local patients want most that this practice offers: ${d.focus.map((x) => x.name).join(', ') || 'unknown'}.\n\n${aggregateForAI(r.book, store.practice, r.t)}\n\n${planBrief(plan())}\n\nTODAY: ${r.t}.`; };
 
   app.get('/status', async () => ({ ai: aiStatus(), channels: channelStatuses(), sampleBook: store.usingSampleBook, samplePractice: store.practice.sample, storage: store.storage(), warehouse: warehouse?.status() ?? NO_WAREHOUSE }));
   app.get('/catalog', async () => ({ services: SERVICES, features: FEATURES, pillars: PILLARS, channels: CHANNELS, topics: TOPICS.map((t) => ({ key: t.key, title: t.title, pillar: t.pillar })), printFormats: PRINT_FORMATS, kinds: KIND_LABEL, importColumns: IMPORT_COLUMNS }));
@@ -62,13 +72,14 @@ export async function routes(app: FastifyInstance, store: Store, mediaDir: strin
   app.get('/today', async () => {
     const r = revenue(); const comp = analyseCompetitors(store.practice, store.competitors); const d = demandView(r.m); const v = view();
     const week = new Date(r.t + 'T00:00:00Z'); week.setUTCDate(week.getUTCDate() + 7); const until = week.toISOString().slice(0, 10);
-    const overdue = r.opps.find((o) => o.key === 'recall')?.patients ?? 0;
+    const p = plan();
     return { date: r.t, tip: tipOfDay(store.practice), metrics: r.m,
       moves: r.opps.slice(0, 3).map((o) => ({ key: o.key, title: o.title, plain: o.plain, expected: o.expected, patients: o.patients, action: o.action })),
       totalExpected: r.opps.reduce((s, o) => s + o.expected, 0),
       market: { finding: comp.findings[0] ?? null, angle: comp.angles[0] ?? null, focus: d.focus[0] ?? null, toAdd: d.toAdd[0] ?? null },
       content: { glance: v.glance, gaps: v.mix.filter((m) => m.gap > 0).map((m) => ({ name: m.name, gap: m.gap })), dueThisWeek: store.pieces.filter((p) => p.stage !== 'posted' && p.scheduledFor && p.scheduledFor >= r.t && p.scheduledFor <= until).map((p) => ({ id: p.id, title: p.title, kind: p.kind, stage: p.stage, date: p.scheduledFor })), waiting: store.pieces.filter((p) => p.stage === 'ready').length },
-      events: store.events.filter((e) => e.status !== 'skip' && e.end >= r.t).slice(0, 2), hiring: hiringReadiness(store.practice, r.m, overdue)[0] };
+      events: store.events.filter((e) => e.status !== 'skip' && e.end >= r.t).slice(0, 2), hiring: readiness()[0],
+      plan: { headline: p.headline, moves: p.moves.slice(0, 3), chairs: p.chairs.map((c) => ({ provider: c.provider, label: c.label, pct: c.pct, open: c.open, state: c.state })) } };
   });
 
   /* patients and revenue */
@@ -92,6 +103,17 @@ export async function routes(app: FastifyInstance, store: Store, mediaDir: strin
     catch (e) { return { source: 'app', months: local, check: null, note: `BigQuery did not answer (${e instanceof Error ? e.message.slice(0, 200) : e}), so this was worked out in the app.` }; }
   });
   app.post('/warehouse/sync', async (_req, reply) => { if (!warehouse) return bad(reply, 'BigQuery is not configured. Set PROFITDENTAL_BQ_DATASET.', 409); return (await mirror()) ?? warehouse.status(); });
+
+  /* the profit plan */
+  app.get('/plan', async () => ({ ...plan(), sample: store.usingSampleBook }));
+  app.put('/plan/assumptions', async (req, reply) => {
+    const b = PlanAssumptions.safeParse(req.body); if (!b.success) return bad(reply, 'Those figures could not be saved: ' + b.error.issues.map((i) => i.path.join('.') + ' ' + i.message).join('; '));
+    const economics = { ...(store.practice.economics ?? {}) };
+    for (const [key, v] of Object.entries(b.data.economics ?? {})) { const w = WORK.find((x) => x.key === key); if (!w) continue;
+      if (v === null || (v.minutes === w.minutes && Math.abs(v.costPct - w.costPct) < 1e-9)) delete economics[key]; else economics[key] = v; }   // back at the starting point is no longer the practice's own figure
+    store.practice = { ...store.practice, ...(b.data.schedule ? { schedule: b.data.schedule } : {}), economics };
+    store.save(); return { ...plan(), sample: store.usingSampleBook };
+  });
 
   /* competitors */
   app.get('/competitors', async () => ({ competitors: store.competitors, analysis: analyseCompetitors(store.practice, store.competitors) }));
@@ -139,7 +161,7 @@ export async function routes(app: FastifyInstance, store: Store, mediaDir: strin
   });
 
   /* team and pay */
-  app.get('/team', async () => { const r = revenue(); return { pay: payBenchmarks(store.practice), research: store.pay, readiness: hiringReadiness(store.practice, r.m, r.opps.find((o) => o.key === 'recall')?.patients ?? 0), associateModels: ASSOCIATE_MODELS }; });
+  app.get('/team', async () => { const r = revenue(); return { pay: payBenchmarks(store.practice), research: store.pay, readiness: readiness(), associateModels: ASSOCIATE_MODELS }; });
   app.post('/team/job-post', async (req, reply) => { const b = z.object({ role: z.string() }).safeParse(req.body); if (!b.success) return bad(reply, 'Choose a role.'); return jobPost(store.practice, b.data.role); });
   app.post('/team/pay-research', async (req, reply) => {
     const b = z.object({ role: z.string() }).safeParse(req.body); const row = b.success ? payBenchmarks(store.practice).rows.find((r) => r.role === b.data.role) : null; if (!row) return bad(reply, 'Choose a role.'); if (!needAi(reply)) return reply;

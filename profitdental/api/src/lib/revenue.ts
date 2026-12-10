@@ -11,6 +11,15 @@ const daysBetween = (a: ISODate, b: ISODate) => Math.round((Date.parse(b + 'T00:
 const ageOn = (dob: ISODate, today: ISODate) => Math.floor(daysBetween(dob, today) / 365.25);
 const money = (n: number) => '$' + Math.round(n).toLocaleString('en-US');
 export const MEMBERSHIP_FEE = 399;
+/** the share expected to book recommended treatment after a follow-up: more when benefits are about to reset */
+export const RATE_BENEFITS = 0.35, RATE_TREATMENT = 0.3;
+const hasBenefitNow = (p: Patient, today: ISODate) => Number(today.slice(5, 7)) >= 10 && !!p.insurance && (p.benefitRemaining ?? 0) >= 250;
+/** recommended treatment that was never booked, one row per item, for the patients the 'benefits' and 'treatment' lists hold */
+export function openPlanItems(book: PatientBook, today: ISODate): { patientId: string; code: string; fee: number; rate: number; group: 'benefits' | 'treatment' }[] {
+  const byId = new Map(book.patients.map((p) => [p.id, p]));
+  return book.plans.flatMap((pl) => { const p = byId.get(pl.patientId); if (!p || p.doNotContact || pl.status !== 'proposed' || daysBetween(pl.proposedOn, today) < 14) return [];
+    const ben = hasBenefitNow(p, today); return [{ patientId: pl.patientId, code: pl.code, fee: pl.fee, rate: ben ? RATE_BENEFITS : RATE_TREATMENT, group: ben ? 'benefits' as const : 'treatment' as const }]; });
+}
 
 interface PatientView { p: Patient; age: number; lastVisit: ISODate | null; lastHygiene: ISODate | null; hygiene24: number; codes: Set<string>; codeDates: Map<string, ISODate>; crownCount: number; hasFuture: boolean; spend12: number }
 
@@ -57,21 +66,20 @@ interface Rule { key: string; title: string; plain: (n: number, expected: number
   pick: (x: PatientView) => { value: number; reason: string } | null; message: (x: PatientView, reason: string, value: number) => string }
 
 function rules(book: PatientBook, practice: Practice, today: ISODate): Rule[] {
-  const month = Number(today.slice(5, 7)); const benefitSeason = month >= 10;
   const yearEnd = `December 31`;
   const fee = (code: string, fallback: number) => { const f = book.visits.flatMap((v) => v.codes).filter((c) => c.code === code).map((c) => c.fee); return f.length ? f.reduce((a, b) => a + b, 0) / f.length : fallback; };
   const hygieneVisit = fee('D0120', 65) + fee('D1110', 125) + fee('D0274', 80) / 2;
   const openPlans = new Map<string, { fee: number; names: string[] }>();
   for (const pl of book.plans) if (pl.status === 'proposed' && daysBetween(pl.proposedOn, today) >= 14) { const e = openPlans.get(pl.patientId) ?? { fee: 0, names: [] }; e.fee += pl.fee; e.names.push(codeName(pl.code).toLowerCase()); openPlans.set(pl.patientId, e); }
-  const hasBenefit = (x: PatientView) => benefitSeason && !!x.p.insurance && (x.p.benefitRemaining ?? 0) >= 250;
+  const hasBenefit = (x: PatientView) => hasBenefitNow(x.p, today);
   const sign = `${practice.name}, ${practice.phone}`;
   return [
-    { key: 'benefits', title: 'Insurance benefits about to expire', rate: 0.35, effort: 'low', channel: 'text',
+    { key: 'benefits', title: 'Insurance benefits about to expire', rate: RATE_BENEFITS, effort: 'low', channel: 'text',
       plain: (n, e) => `${n} insured patients have treatment waiting and benefits that reset on January 1. A reminder this week is worth about ${money(e)}.`,
       assumption: 'Assumes about 1 in 3 book before year end when reminded of the benefit they would lose.', action: 'Text these patients this week. December chair time is limited.',
       pick: (x) => { const pl = openPlans.get(x.p.id); if (!pl || !hasBenefit(x)) return null; return { value: pl.fee, reason: `${money(x.p.benefitRemaining ?? 0)} of ${x.p.insurance} benefits left this year; ${pl.names.join(' and ')} not yet booked` }; },
       message: (x) => `Hi ${x.p.firstName}, it's ${practice.name}. You still have about ${money(x.p.benefitRemaining ?? 0)} in dental benefits that reset on ${yearEnd}. We can fit in the treatment ${practice.doctor} recommended before then. Reply YES and we'll find a time, or call ${practice.phone}.` },
-    { key: 'treatment', title: 'Treatment recommended but never booked', rate: 0.3, effort: 'low', channel: 'text',
+    { key: 'treatment', title: 'Treatment recommended but never booked', rate: RATE_TREATMENT, effort: 'low', channel: 'text',
       plain: (n, e) => `${n} patients were told they need treatment and have not booked it. Following up personally is worth about ${money(e)}.`,
       assumption: 'Assumes 3 in 10 say yes after a personal follow-up.', action: 'Have one team member call five of these patients each morning.',
       pick: (x) => { const pl = openPlans.get(x.p.id); if (!pl || hasBenefit(x)) return null; return { value: pl.fee, reason: `${pl.names.join(' and ')} recommended, not yet booked` }; },

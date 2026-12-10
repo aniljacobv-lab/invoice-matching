@@ -36,18 +36,21 @@ export const ASSOCIATE_MODELS = [
 
 export interface Readiness { role: string; title: string; verdict: 'hire now' | 'plan for it' | 'not yet'; headline: string; reasons: string[] }
 /** is the practice ready to hire? Rules of thumb over its own numbers, each one shown. */
-export function hiringReadiness(practice: Practice, m: RevenueMetrics, overdueRecalls: number): Readiness[] {
+/** what the appointment book says about a chair (lib/plan.ts): when it is given, it decides, and the rules of thumb only explain */
+export interface ChairCheck { verdict: 'add' | 'soon' | 'fill first'; line: string }
+const FROM_BOOK: Record<ChairCheck['verdict'], Readiness['verdict']> = { add: 'hire now', soon: 'plan for it', 'fill first': 'not yet' };
+export function hiringReadiness(practice: Practice, m: RevenueMetrics, overdueRecalls: number, book: { hygiene?: ChairCheck; doctor?: ChairCheck } = {}): Readiness[] {
   const perDentist = Math.round(m.activePatients / Math.max(1, practice.dentists));
   const hygVisitsNeeded = m.activePatients * 2, hygCapacity = Math.max(1, practice.hygienists) * 8 * 190;
   const hygUse = Math.round((hygVisitsNeeded / hygCapacity) * 100);
   const wait = practice.nextNewPatientSlotDays;
   const out: Readiness[] = [];
-  const hygVerdict: Readiness['verdict'] = hygUse >= 95 || (hygUse >= 80 && overdueRecalls >= 40) ? 'hire now' : hygUse >= 75 ? 'plan for it' : 'not yet';
+  const hygVerdict: Readiness['verdict'] = book.hygiene ? FROM_BOOK[book.hygiene.verdict] : hygUse >= 95 || (hygUse >= 80 && overdueRecalls >= 40) ? 'hire now' : hygUse >= 75 ? 'plan for it' : 'not yet';
   out.push({ role: 'hygienist', title: 'Another hygienist', verdict: hygVerdict, headline: hygVerdict === 'hire now' ? 'Your hygiene chairs are full and patients are slipping overdue.' : hygVerdict === 'plan for it' ? 'Hygiene is getting tight. Start looking before it is urgent.' : 'You have hygiene time to fill first.',
-    reasons: [`${m.activePatients.toLocaleString('en-US')} active patients need about ${hygVisitsNeeded.toLocaleString('en-US')} cleanings a year.`, `${practice.hygienists} hygienist${practice.hygienists === 1 ? '' : 's'} can do about ${hygCapacity.toLocaleString('en-US')} (8 patients a day, 190 days). That is ${hygUse}% full.`, `${overdueRecalls} patients are overdue for a cleaning right now.`] });
-  const assocVerdict: Readiness['verdict'] = perDentist >= 1800 || wait >= 21 ? 'hire now' : perDentist >= 1400 || wait >= 14 ? 'plan for it' : 'not yet';
+    reasons: [...(book.hygiene ? [book.hygiene.line] : []), `${m.activePatients.toLocaleString('en-US')} active patients need about ${hygVisitsNeeded.toLocaleString('en-US')} cleanings a year.`, ...(book.hygiene ? [] : [`${practice.hygienists} hygienist${practice.hygienists === 1 ? '' : 's'} can do about ${hygCapacity.toLocaleString('en-US')} (8 patients a day, 190 days). That is ${hygUse}% full.`]), `${overdueRecalls} patients are overdue for a cleaning right now.`] });
+  const assocVerdict: Readiness['verdict'] = book.doctor ? FROM_BOOK[book.doctor.verdict] : perDentist >= 1800 || wait >= 21 ? 'hire now' : perDentist >= 1400 || wait >= 14 ? 'plan for it' : 'not yet';
   out.push({ role: 'associate', title: 'An associate dentist', verdict: assocVerdict, headline: assocVerdict === 'hire now' ? 'You have more patients than one dentist can see well.' : assocVerdict === 'plan for it' ? 'You are approaching the point where an associate pays for themselves.' : 'Grow the patient base first. An associate needs patients waiting on day one.',
-    reasons: [`${perDentist.toLocaleString('en-US')} active patients per dentist. A common rule of thumb is that one full-time dentist looks after 1,500 to 2,000.`, `A new patient waits ${wait} days for a first visit. Beyond two weeks, people book elsewhere.`, `${m.newPatients90} new patients in the last 90 days.`] });
+    reasons: [...(book.doctor ? [book.doctor.line] : []), `${perDentist.toLocaleString('en-US')} active patients per dentist. A common rule of thumb is that one full-time dentist looks after 1,500 to 2,000.`, `A new patient waits ${wait} days for a first visit. Beyond two weeks, people book elsewhere.`, `${m.newPatients90} new patients in the last 90 days.`] });
   const admin: Readiness['verdict'] = m.acceptancePct < 55 || m.recallCurrentPct < 70 ? 'plan for it' : 'not yet';
   out.push({ role: 'front-desk', title: 'A treatment or patient coordinator', verdict: admin, headline: admin === 'plan for it' ? 'Follow-up is where money is being left. A coordinator pays for themselves in booked treatment.' : 'Your follow-up numbers are healthy.',
     reasons: [`${m.acceptancePct}% of recommended treatment is accepted.`, `${m.recallCurrentPct}% of active patients are current on cleanings.`, 'A coordinator’s whole job is the follow-up calls on the Patients page.'] });

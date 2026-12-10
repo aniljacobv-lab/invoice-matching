@@ -9,7 +9,8 @@ export const SAMPLE_PRACTICE: Practice = {
   brandColor: '#0f766e', accentColor: '#f59e0b', dentists: 1, hygienists: 2, operatories: 5, nextNewPatientSlotDays: 16, costOfLiving: 'average',
   services: ['cleaning', 'kids', 'whitening', 'crowns', 'emergency', 'rootcanal', 'perio', 'nightguard', 'extractions', 'implants'],
   features: ['text-reminders', 'financing', 'digital-scanner', 'same-day-emergency'],
-  rating: 4.7, reviewCount: 212, newPatientOffer: 'New patients: exam, X-rays and cleaning for $99.', sample: true,
+  rating: 4.7, reviewCount: 212, newPatientOffer: 'New patients: exam, X-rays and cleaning for $99.',
+  schedule: { doctorDays: 4, hygieneDays: 3, hoursPerDay: 8 }, sample: true,
 };
 
 /** a small seeded generator, so the sample book is identical on every start */
@@ -68,6 +69,12 @@ export function sampleBook(today = new Date(), count = 1400): PatientBook {
     }
     patients.push(p);
   }
+  // patients coming due for a cleaning book a few weeks ahead, so the weeks just ahead are the fullest: its own generator,
+  // so the book above is the same with or without it
+  const r2 = rng(4407); const booked = new Set(appointments.map((a) => a.patientId)); const lastClean = new Map<string, ISODate>();
+  for (const v of visits) if (v.codes.some((c) => c.code === 'D1110' || c.code === 'D1120' || c.code === 'D4910')) { const l = lastClean.get(v.patientId); if (!l || v.date > l) lastClean.set(v.patientId, v.date); }
+  for (const p of patients) { const l = lastClean.get(p.id); if (!l || booked.has(p.id)) continue; const since = Math.round((today.getTime() - Date.parse(l + 'T00:00:00Z')) / 864e5);
+    if (since >= 120 && since <= 210 && r2() < 0.85) appointments.push({ patientId: p.id, date: daysAgo(today, -(1 + Math.floor(r2() * 27))), type: 'hygiene' }); }
   return { patients, visits, plans, appointments };
 }
 

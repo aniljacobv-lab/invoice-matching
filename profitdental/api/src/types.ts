@@ -25,6 +25,10 @@ export interface Practice {
   rating: number;
   reviewCount: number;
   newPatientOffer: string;
+  /** when the chairs are staffed, per person per week; the Profit Plan uses a starting point until this is set (lib/plan.ts) */
+  schedule?: { doctorDays: number; hygieneDays: number; hoursPerDay: number };
+  /** the practice's own chair time and lab-and-supply cost for a kind of work, where it differs from the starting point */
+  economics?: Record<string, { minutes?: number; costPct?: number }>;
   /** true while the practice is still running on the built-in sample data */
   sample: boolean;
 }

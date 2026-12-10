@@ -14,7 +14,7 @@ body { @apply bg-stone-50 font-sans text-slate-800 antialiased; }
   .btn-sm { @apply min-h-[32px] rounded-lg px-3 text-sm; }
   .input { @apply min-h-[40px] w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-[15px] text-slate-800 outline-none transition placeholder:text-slate-400 focus:border-brand-600 focus:ring-4 focus:ring-brand-100; }
   .label { @apply mb-1 block text-sm font-semibold text-slate-700; }
-  .pill { @apply inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold; }
+  .pill { @apply inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-semibold; }
   .h-page { @apply font-display text-3xl font-bold tracking-tight text-slate-900; }
   .h-section { @apply text-lg font-bold text-slate-900; }
   .muted { @apply text-sm text-slate-500; }
